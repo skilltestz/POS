@@ -59,10 +59,10 @@ export default function GeneralDailyPage() {
         .select('default_branch_id, branches(name, code)')
         .eq('id', user.id)
         .single()
+      if (handleDbError(__dbErr, 'ดึงรายงาน')) return
       if (data) {
         setBranchId(data.default_branch_id ?? null)
-        const b = data.branches as { name: string;
-    if (handleDbError(__dbErr, 'ดึงรายงาน')) return code: string } | null
+        const b = data.branches as { name: string; code: string } | null
         setBranchName(b ? `[${b.code}] ${b.name}` : 'ไม่ระบุสาขา')
       }
     }
