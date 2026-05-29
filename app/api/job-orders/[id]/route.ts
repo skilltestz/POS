@@ -1,0 +1,210 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createClient as createServerClient } from '@/lib/supabase-server'
+
+async function requireFrontend() {
+  const supabase = await createServerClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return null
+  const { data } = await supabase.from('user_permissions').select('feature, granted').eq('user_id', user.id)
+  const rows = data ?? []
+  if (rows.length === 0) return user
+  const ok = rows.some(r => r.feature === 'frontend_job_order' && r.granted === true)
+  return ok ? user : null
+}
+
+type CommissionEntry = {
+  item_id: string
+  staff_id: string
+  staff_role: 'doctor' | 'therapist'
+  task_id: string | null
+  task_amount: number
+  task_unit: string
+  commission_mode: 'equal' | 'per_person' | null
+}
+
+type DoctorGroup = {
+  id: string
+  mode: string
+  df_pct: number
+  df_unit: string
+  consult_pct: number
+  consult_unit: string
+}
+
+type CategoryRate = {
+  category_id: string
+  df_value: number
+  df_unit: string
+}
+
+// PATCH — confirm or cancel a job order
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const caller = await requireFrontend()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { id } = await params
+  const body = await request.json()
+  const { action, commissions } = body
+
+  if (!action || !['confirm', 'cancel'].includes(action)) {
+    return NextResponse.json({ error: 'action must be confirm or cancel' }, { status: 400 })
+  }
+
+  const supabase = await createServerClient()
+
+  // Fetch JO with items (including SKU category for auto-DF) and therapists
+  const { data: jo, error: joErr } = await supabase
+    .from('job_orders')
+    .select(`
+      id, status, doctor_id, member_id,
+      job_order_items(
+        id, service_balance_id, qty_used,
+        service_balance(unit_value, sku_id, skus(category_id))
+      ),
+      job_order_therapists(therapist_id)
+    `)
+    .eq('id', id)
+    .single()
+
+  if (joErr || !jo) return NextResponse.json({ error: 'Job order not found' }, { status: 404 })
+
+  type JOItem = {
+    id: string
+    service_balance_id: string
+    qty_used: number
+    service_balance: {
+      unit_value: number
+      sku_id: string
+      skus: { category_id: string | null } | null
+    } | null
+  }
+
+  type JOData = {
+    id: string; status: string; doctor_id: string | null; member_id: string
+    job_order_items: JOItem[]
+    job_order_therapists: { therapist_id: string }[]
+  }
+  const joData = jo as unknown as JOData
+
+  if (joData.status !== 'pending') {
+    return NextResponse.json({ error: 'Job order is not pending' }, { status: 400 })
+  }
+
+  if (action === 'cancel') {
+    for (const item of joData.job_order_items) {
+      const { data: sb } = await supabase
+        .from('service_balance')
+        .select('qty_locked')
+        .eq('id', item.service_balance_id)
+        .single()
+      if (sb) {
+        await supabase.from('service_balance')
+          .update({ qty_locked: Math.max(0, sb.qty_locked - item.qty_used) })
+          .eq('id', item.service_balance_id)
+      }
+    }
+    await supabase.from('job_orders').update({ status: 'cancelled' }).eq('id', id)
+    return NextResponse.json({ success: true })
+  }
+
+  // action === 'confirm'
+
+  // Consume qty: move from locked → used
+  for (const item of joData.job_order_items) {
+    const { data: sb } = await supabase
+      .from('service_balance')
+      .select('qty_used, qty_locked')
+      .eq('id', item.service_balance_id)
+      .single()
+    if (!sb) continue
+    await supabase.from('service_balance').update({
+      qty_used: sb.qty_used + item.qty_used,
+      qty_locked: Math.max(0, sb.qty_locked - item.qty_used),
+    }).eq('id', item.service_balance_id)
+  }
+
+  // Build doctor auto-DF entries (snapshot rates at confirm time)
+  const doctorEntries: CommissionEntry[] = []
+  if (joData.doctor_id) {
+    const { data: doctorRaw } = await supabase
+      .from('clinic_staff')
+      .select('doctor_group_id, doctor_groups(id, mode, df_pct, df_unit, consult_pct, consult_unit)')
+      .eq('id', joData.doctor_id)
+      .single()
+
+    const group = doctorRaw
+      ? (doctorRaw.doctor_groups as unknown as DoctorGroup | null)
+      : null
+
+    // Fetch per-category DF rates if group uses by_category mode
+    const catRateMap = new Map<string, CategoryRate>()
+    if (group?.mode === 'by_category') {
+      const { data: catRates } = await supabase
+        .from('doctor_group_category_rates')
+        .select('category_id, df_value, df_unit')
+        .eq('doctor_group_id', group.id)
+      for (const r of catRates ?? []) {
+        catRateMap.set(r.category_id, r as CategoryRate)
+      }
+    }
+
+    for (const item of joData.job_order_items) {
+      const categoryId = item.service_balance?.skus?.category_id ?? null
+
+      let dfAmount = 0
+      let dfUnit = 'baht'
+
+      if (group) {
+        if (group.mode === 'by_category' && categoryId) {
+          const rate = catRateMap.get(categoryId)
+          dfAmount = rate?.df_value ?? group.df_pct
+          dfUnit   = rate?.df_unit  ?? group.df_unit
+        } else {
+          dfAmount = group.df_pct
+          dfUnit   = group.df_unit
+        }
+      }
+      // group = null (no doctor_group_id) → dfAmount stays 0
+
+      doctorEntries.push({
+        item_id: item.id,
+        staff_id: joData.doctor_id!,
+        staff_role: 'doctor',
+        task_id: null,
+        task_amount: dfAmount,
+        task_unit: dfUnit,
+        commission_mode: null,
+      })
+    }
+  }
+
+  // Therapist entries come from user selection (CommissionModal)
+  const therapistEntries = (commissions as CommissionEntry[] ?? []).filter(c => c.staff_id)
+
+  const allEntries = [...doctorEntries, ...therapistEntries]
+
+  const commissionRows = allEntries.map(c => ({
+    job_order_id: id,
+    job_order_item_id: c.item_id,
+    staff_id: c.staff_id,
+    staff_role: c.staff_role,
+    task_id: c.task_id ?? null,
+    task_amount: c.task_amount ?? 0,
+    task_unit: c.task_unit ?? 'baht',
+    commission_mode: c.commission_mode ?? null,
+  }))
+
+  if (commissionRows.length > 0) {
+    await supabase.from('job_order_item_tasks').insert(commissionRows)
+  }
+
+  await supabase.from('job_orders').update({
+    status: 'finish',
+    confirmed_at: new Date().toISOString(),
+  }).eq('id', id)
+
+  return NextResponse.json({ success: true })
+}

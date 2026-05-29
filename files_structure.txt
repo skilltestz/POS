@@ -1,0 +1,94 @@
+Clinic-CRM — Directory Tree (source files only, no node_modules)
+Updated: 2026-05-26
+==============================================================
+
+/
+├── app/
+│   ├── layout.tsx                              root HTML shell + <AlertProvider>
+│   ├── page.tsx                                redirect root → /login
+│   ├── globals.css                             Tailwind base + global tokens
+│   │
+│   ├── (auth)/
+│   │   ├── layout.tsx                          centered auth wrapper
+│   │   ├── login/page.tsx                      email+password login form
+│   │   └── select-portal/page.tsx              choose frontend / backend portal
+│   │
+│   ├── (backend)/
+│   │   ├── layout.tsx                          sidebar nav, permission guard, BranchProvider
+│   │   └── backend/
+│   │       ├── page.tsx                        stub → /backend/approvals
+│   │       ├── approvals/page.tsx              list & approve pending transactions
+│   │       ├── bundle/{page,new/page}.tsx      (stub)
+│   │       ├── branches/page.tsx               CRUD branches
+│   │       ├── reports/
+│   │       │   ├── _components/                ReportShell, report-utils
+│   │       │   ├── general/{sales,daily,services}/page.tsx
+│   │       │   ├── backoffice/{summary,daily,dailypayment,services,commission,staffcommission,doctordf}/page.tsx
+│   │       │   ├── accounting/{payments,deposit-lineage}/page.tsx
+│   │       │   └── special/customers/page.tsx
+│   │       ├── sales-staff/
+│   │       │   ├── usermanagement/page.tsx     CRUD sales staff + per-user dashboard canvas
+│   │       │   └── userrole/page.tsx           CRUD roles + assign dashboards (with preview)
+│   │       ├── settings/
+│   │       │   ├── clinic-staff/{therapist,doctor,agency}/page.tsx
+│   │       │   ├── complimentary-types/page.tsx
+│   │       │   └── payment-channels/page.tsx
+│   │       ├── skus/[kind]/{page,new/page,categories/page,groups/page,types/page,units/page}.tsx
+│   │       ├── skus/service/{task-groups,tasks}/page.tsx
+│   │       └── users/page.tsx                  user list + permission grid
+│   │
+│   ├── (frontend)/
+│   │   ├── layout.tsx                          top nav, permission guard, BranchProvider
+│   │   └── frontend/
+│   │       ├── page.tsx                        dashboard (BranchCard)
+│   │       ├── appointments/page.tsx           (stub)
+│   │       ├── customers/page.tsx              member list + edit modal + audit log
+│   │       ├── job-orders/
+│   │       │   ├── page.tsx                    job order list + confirm flow
+│   │       │   └── CommissionModal.tsx         commission task picker per JO item
+│   │       ├── members/new/page.tsx            create member form
+│   │       ├── opd/page.tsx                    OPD visit (create/void, link tx)
+│   │       ├── patients/page.tsx               (stub)
+│   │       ├── records/page.tsx                (stub)
+│   │       └── pos/
+│   │           ├── page.tsx                    POS: SKU browser + cart + checkout
+│   │           ├── pos-types.ts
+│   │           └── components/{BranchModal,ConsultModal,MemberPickerModal,PaymentModal,SalesAgencyModal,StaffModal}.tsx
+│   │
+│   └── api/
+│       ├── admin/users/route.ts                CRUD sales staff (admin client)
+│       ├── approvals/confirm/route.ts          confirm TX → invoice/receipt + service_balance/wallet
+│       ├── auth/log-login/route.ts             log login event
+│       ├── auth/change-password/route.ts       change own password
+│       ├── job-orders/route.ts                 GET list, POST create JO
+│       ├── job-orders/[id]/route.ts            GET, PATCH confirm, DELETE cancel
+│       └── wallet/balance/route.ts             GET deposit wallet balance (admin)
+│
+├── components/
+│   └── DashboardCanvasConfigurator.tsx         per-user dashboard canvas modal (role-aware)
+│
+├── lib/
+│   ├── alert-context.tsx                       AlertProvider + useAlert(handleDbError)
+│   ├── branch-context.tsx                      BranchProvider context + useBranch
+│   ├── dashboard-registry.tsx                  dashboard_key → React widget (recharts)
+│   ├── permissions.ts                          feature flags + RBAC helpers
+│   ├── sku-helpers.ts                          price formatting + SKU utilities
+│   ├── supabase.ts                             re-export createClient stub
+│   ├── supabase-browser.ts                     client-side Supabase
+│   └── supabase-server.ts                      server-side Supabase (cookies)
+│
+├── types/
+│   ├── database.ts                             Supabase-generated DB types
+│   └── index.ts                                legacy domain types
+│
+├── public/                                     static SVG icons
+├── middleware.ts                               Supabase session refresh
+├── next.config.ts
+├── tsconfig.json
+├── package.json
+├── CLAUDE.md
+├── KNOWLEDGE.md
+├── codebase_map.md
+├── codebase_graph.md
+├── codebase_map.txt
+└── files_structure.txt

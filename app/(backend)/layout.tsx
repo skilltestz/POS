@@ -1,0 +1,455 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { createClient } from '@/lib/supabase-browser'
+import { useRouter, usePathname } from 'next/navigation'
+import {
+  UserCircle, ChevronDown, ChevronRight,
+  LayoutGrid, BarChart2, GitBranch, Package,
+  Boxes, Users, LogOut, Menu,
+  ClipboardCheck, SlidersHorizontal,
+} from 'lucide-react'
+import {
+  loadUserPermissions, can, canAccessBackend, BACKEND_FEATURES,
+  type AnyFeature,
+} from '@/lib/permissions'
+
+interface NavLeaf { label: string; href: string }
+interface NavParent { label: string; children: NavLeaf[] }
+type NavItem = NavLeaf | NavParent
+interface NavGroup { label: string; items: NavItem[] }
+interface NavSection { label: string; icon: React.ElementType; groups: NavGroup[] }
+
+function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
+  if (!can(perms, BACKEND_FEATURES.REPORTS)) return []
+  const groups: NavGroup[] = []
+
+  if (can(perms, BACKEND_FEATURES.REPORT_GENERAL)) {
+    const items: NavLeaf[] = []
+    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_SALES))
+      items.push({ label: 'รายการขาย (ของฉัน)', href: '/backend/reports/general/sales' })
+    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_DAILY))
+      items.push({ label: 'สรุปยอดขายรายวัน (สาขาฉัน)', href: '/backend/reports/general/daily' })
+    if (items.length > 0) groups.push({ label: 'General Report', items })
+  }
+
+  if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE)) {
+    const items: NavLeaf[] = []
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_SUMMARY))
+      items.push({ label: 'สรุปรายสาขา', href: '/backend/reports/backoffice/summary' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_SERVICES))
+      items.push({ label: 'ยอดขายรายบริการ', href: '/backend/reports/backoffice/services' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_STAFFCOMMISSION))
+      items.push({ label: 'ค่ามือ Staff', href: '/backend/reports/backoffice/staffcommission' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_DOCTORDF))
+      items.push({ label: 'DF แพทย์', href: '/backend/reports/backoffice/doctordf' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_DAILYPAYMENT))
+      items.push({ label: 'รายงานชำระรายวัน', href: '/backend/reports/backoffice/dailypayment' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE))
+      items.push({ label: 'สรุปยอดขายรายวัน', href: '/backend/reports/backoffice/daily' })
+    if (items.length > 0) groups.push({ label: 'Backoffice Report', items })
+  }
+
+  if (can(perms, BACKEND_FEATURES.REPORT_ACCOUNTING)) {
+    const items: NavLeaf[] = []
+    if (can(perms, BACKEND_FEATURES.REPORT_ACCOUNTING_PAYMENTS))
+      items.push({ label: 'สรุปยอดชำระ', href: '/backend/reports/accounting/payments' })
+    if (can(perms, BACKEND_FEATURES.REPORT_ACCOUNTING_DEPOSIT_LINEAGE))
+      items.push({ label: 'สืบหาที่มาเงินมัดจำ', href: '/backend/reports/accounting/deposit-lineage' })
+    if (items.length > 0) groups.push({ label: 'Accounting Report', items })
+  }
+
+  if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL)) {
+    const items: NavLeaf[] = []
+    if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL_CUSTOMERS))
+      items.push({ label: 'ข้อมูลลูกค้า', href: '/backend/reports/special/customers' })
+    if (items.length > 0) groups.push({ label: 'Special Report', items })
+  }
+
+  if (groups.length === 0) return []
+  return [{ label: 'รายงาน', icon: BarChart2, groups }]
+}
+
+function buildProductNav(perms: Set<AnyFeature>): NavSection[] {
+  const sections: NavSection[] = []
+
+  const skuGroups: NavGroup[] = [
+    can(perms, BACKEND_FEATURES.SKU_SERVICE) ? {
+      label: 'Service Type',
+      items: [
+        { label: 'Service Category', href: '/backend/skus/service/categories' },
+        { label: 'Service Group', href: '/backend/skus/service/groups' },
+        { label: 'Service Type', href: '/backend/skus/service/types' },
+        { label: 'Service Management', href: '/backend/skus/service' },
+        { label: 'Service Unit', href: '/backend/skus/service/units' },
+        { label: 'Task Group', href: '/backend/skus/service/task-groups' },
+        { label: 'Task Management', href: '/backend/skus/service/tasks' },
+      ],
+    } : null,
+    can(perms, BACKEND_FEATURES.SKU_PRODUCT) ? {
+      label: 'Product Type',
+      items: [
+        { label: 'Product Category', href: '/backend/skus/product/categories' },
+        { label: 'Product Group', href: '/backend/skus/product/groups' },
+        { label: 'Product Type', href: '/backend/skus/product/types' },
+        { label: 'Product Management', href: '/backend/skus/product' },
+        { label: 'Product Unit', href: '/backend/skus/product/units' },
+      ],
+    } : null,
+    can(perms, BACKEND_FEATURES.SKU_AMOUNT) ? {
+      label: 'Amount Type',
+      items: [
+        { label: 'Amount Category', href: '/backend/skus/amount/categories' },
+        { label: 'Amount Group', href: '/backend/skus/amount/groups' },
+        { label: 'Amount Type', href: '/backend/skus/amount/types' },
+        { label: 'Amount Management', href: '/backend/skus/amount' },
+      ],
+    } : null,
+  ].filter(Boolean) as NavGroup[]
+
+  if (skuGroups.length > 0) sections.push({ label: 'SKU', icon: Package, groups: skuGroups })
+
+  if (can(perms, BACKEND_FEATURES.BUNDLE)) {
+    sections.push({
+      label: 'Bundle', icon: Boxes, groups: [{
+        label: 'Bundle Type',
+        items: [
+          { label: 'Bundle Management', href: '/backend/bundle' },
+          { label: 'Create Bundle', href: '/backend/bundle/new' },
+        ],
+      }],
+    })
+  }
+
+  if (can(perms, BACKEND_FEATURES.POS_SETTINGS)) {
+    sections.push({
+      label: 'ตั้งค่า POS', icon: SlidersHorizontal, groups: [{
+        label: 'POS',
+        items: [
+          { label: 'Therapist', href: '/backend/settings/clinic-staff/therapist' },
+          { label: 'Agency', href: '/backend/settings/clinic-staff/agency' },
+          {
+            label: 'Doctor', children: [
+              { label: 'Doctor Group', href: '/backend/settings/clinic-staff/doctor/doctorgroup' },
+              { label: 'Doctor Management', href: '/backend/settings/clinic-staff/doctor/doctormanagement' },
+            ],
+          },
+          { label: 'Payment Channels', href: '/backend/settings/payment-channels' },
+          { label: 'Complimentary Types', href: '/backend/settings/complimentary-types' },
+        ],
+      }],
+    })
+  }
+
+  return sections
+}
+
+function ExpandableSection({ section, pathname }: { section: NavSection; pathname: string }) {
+  const isUnderSection = section.groups.some(g => g.items.some(item => pathname.startsWith(item.href)))
+  const [open, setOpen] = useState(isUnderSection)
+  const activeGroup = section.groups.find(g => g.items.some(item => pathname.startsWith(item.href)))?.label ?? ''
+
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(o => !o)}
+        className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors ${
+          isUnderSection ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+        }`}
+      >
+        <section.icon size={16} className="flex-shrink-0" />
+        <span className="flex-1 text-left">{section.label}</span>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </button>
+
+      {open && (
+        <div className="mt-1 ml-4 space-y-1">
+          {section.groups.map(group => (
+            <ExpandableGroup key={group.label} group={group} pathname={pathname} defaultOpen={group.label === activeGroup} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function NavParentItem({ item, pathname }: { item: NavParent; pathname: string }) {
+  const isActive = item.children.some(c => pathname.startsWith(c.href))
+  const [open, setOpen] = useState(isActive)
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(o => !o)}
+        className={`w-full flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors ${
+          isActive ? 'text-white font-medium' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+        }`}
+      >
+        <span className="flex-1 text-left">{item.label}</span>
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      </button>
+      {open && (
+        <div className="ml-3 mt-0.5 space-y-0.5">
+          {item.children.map(child => {
+            const active = pathname === child.href
+            return (
+              <Link
+                key={child.href}
+                href={child.href}
+                className={`block rounded-lg px-3 py-1.5 text-sm transition-colors ${
+                  active ? 'bg-indigo-600 text-white font-medium' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {child.label}
+              </Link>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ExpandableGroup({ group, pathname, defaultOpen }: { group: NavGroup; pathname: string; defaultOpen: boolean }) {
+  const isActive = group.items.some(item =>
+    'href' in item ? pathname.startsWith(item.href) : item.children.some(c => pathname.startsWith(c.href))
+  )
+  const [open, setOpen] = useState(defaultOpen || isActive)
+
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(o => !o)}
+        className={`w-full flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold tracking-wide uppercase transition-colors ${
+          isActive ? 'text-indigo-300' : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        <span className="flex-1 text-left">{group.label}</span>
+        {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+      </button>
+
+      {open && (
+        <div className="ml-2 space-y-0.5">
+          {group.items.map(item => {
+            if ('children' in item) {
+              return <NavParentItem key={item.label} item={item} pathname={pathname} />
+            }
+            const active = pathname === item.href
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`block rounded-lg px-3 py-2 text-sm transition-colors ${
+                  active ? 'bg-indigo-600 text-white font-medium' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {item.label}
+              </Link>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function BackendLayout({ children }: { children: React.ReactNode }) {
+  const [profile, setProfile] = useState<{ full_name: string; username: string } | null>(null)
+  const [perms, setPerms] = useState<Set<AnyFeature> | null>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const router = useRouter()
+  const pathname = usePathname()
+
+  useEffect(() => {
+    let cancelled = false
+    const supabase = createClient()
+
+    const init = async () => {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (cancelled) return
+      if (!user) { router.replace('/login'); return }
+
+      const [{ data: userRow }, userPerms] = await Promise.all([
+        supabase.from('users').select('full_name, username').eq('id', user.id).single(),
+        loadUserPermissions(supabase, user.id),
+      ])
+      if (cancelled) return
+
+      if (userRow) setProfile(userRow)
+
+      if (!canAccessBackend(userPerms)) {
+        router.replace('/frontend')
+        return
+      }
+      setPerms(userPerms)
+    }
+    init()
+
+    // React to sign-out / token refresh from other tabs or session expiry.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || !session) {
+        setPerms(null)
+        setProfile(null)
+        router.replace('/login')
+      }
+    })
+
+    // bfcache restore is handled globally by <BFCacheGuard /> in app/layout.tsx
+    return () => {
+      cancelled = true
+      subscription.unsubscribe()
+    }
+  }, [router])
+
+  const handleLogout = async () => {
+    const supabase = createClient()
+    await supabase.auth.signOut()
+    router.push('/login')
+  }
+
+  const reportSections = perms ? buildReportNav(perms) : []
+  const sections = perms ? buildProductNav(perms) : []
+
+  const staticLinks = perms ? [
+    { href: '/backend', label: 'ภาพรวม', icon: LayoutGrid },
+    can(perms, BACKEND_FEATURES.BRANCHES) ? { href: '/backend/branches', label: 'สาขา', icon: GitBranch } : null,
+    can(perms, BACKEND_FEATURES.APPROVALS) ? { href: '/backend/approvals', label: 'รออนุมัติ', icon: ClipboardCheck } : null,
+  ].filter(Boolean) as { href: string; label: string; icon: React.ElementType }[] : []
+
+  const bottomLinks = perms ? [
+    can(perms, BACKEND_FEATURES.USERS) ? { href: '/backend/users', label: 'จัดการสิทธิ์เข้าถึง', icon: Users } : null,
+    can(perms, BACKEND_FEATURES.SALES_STAFF) ? { href: '/backend/sales-staff/usermanagement', label: 'จัดการข้อมูล User', icon: Users } : null,
+    can(perms, BACKEND_FEATURES.SALES_STAFF) ? { href: '/backend/sales-staff/userrole', label: 'จัดการ Role', icon: Users } : null,
+  ].filter(Boolean) as { href: string; label: string; icon: React.ElementType }[] : []
+
+  const Sidebar = () => (
+    <aside className="w-64 bg-slate-900 text-white flex flex-col h-full overflow-hidden">
+      <div className="flex h-16 items-center justify-between px-4 border-b border-slate-700 flex-shrink-0">
+        <div>
+          <h2 className="text-lg font-bold">Longme Cloud</h2>
+          <span className="text-xs text-slate-400">Backend</span>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          <UserCircle size={15} />
+          <span className="truncate max-w-[80px]">{profile?.full_name ?? '...'}</span>
+        </div>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+        {staticLinks.map(({ href, label, icon: Icon }) => {
+          const active = pathname === href
+          return (
+            <Link
+              key={href}
+              href={href}
+              onClick={() => setSidebarOpen(false)}
+              className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                active ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <Icon size={16} />
+              {label}
+            </Link>
+          )
+        })}
+
+        {reportSections.length > 0 && (
+          <>
+            <div className="pt-2 pb-1">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">รายงาน</p>
+            </div>
+            {reportSections.map(section => (
+              <ExpandableSection key={section.label} section={section} pathname={pathname} />
+            ))}
+          </>
+        )}
+
+        {sections.length > 0 && (
+          <>
+            <div className="pt-2 pb-1">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">สินค้า &amp; บริการ</p>
+            </div>
+            {sections.map(section => (
+              <ExpandableSection key={section.label} section={section} pathname={pathname} />
+            ))}
+          </>
+        )}
+
+        {bottomLinks.length > 0 && (
+          <>
+            <div className="pt-2 pb-1">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
+            </div>
+            {bottomLinks.map(({ href, label, icon: Icon }) => {
+              const active = pathname === href
+              return (
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={() => setSidebarOpen(false)}
+                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                    active ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Icon size={16} />
+                  {label}
+                </Link>
+              )
+            })}
+          </>
+        )}
+      </nav>
+
+      <div className="border-t border-slate-700 p-3 space-y-2 flex-shrink-0">
+        <button
+          onClick={() => router.push('/select-portal')}
+          className="w-full rounded-lg bg-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-600 transition-colors"
+        >
+          เปลี่ยนระบบ
+        </button>
+        <button
+          onClick={handleLogout}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-900/40 px-4 py-2 text-sm text-red-400 hover:bg-red-900/60 transition-colors"
+        >
+          <LogOut size={14} />
+          ออกจากระบบ
+        </button>
+      </div>
+    </aside>
+  )
+
+  return (
+    <div className="flex h-screen bg-gray-100 overflow-hidden">
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-20 bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+
+      <div className="hidden md:flex flex-shrink-0">
+        <Sidebar />
+      </div>
+
+      {sidebarOpen && (
+        <div className="fixed inset-y-0 left-0 z-30 flex md:hidden">
+          <Sidebar />
+        </div>
+      )}
+
+      <div className="flex-1 flex flex-col overflow-hidden">
+        <header className="flex md:hidden h-14 items-center gap-3 border-b bg-slate-900 px-4">
+          <button onClick={() => setSidebarOpen(true)} className="text-white">
+            <Menu size={20} />
+          </button>
+          <span className="text-sm font-bold text-white">Longme Cloud Backend</span>
+        </header>
+
+        <main className="flex-1 overflow-auto">
+          {perms === null ? (
+            <div className="flex h-full items-center justify-center">
+              <div className="w-6 h-6 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin" />
+            </div>
+          ) : children}
+        </main>
+      </div>
+    </div>
+  )
+}

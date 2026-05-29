@@ -1,0 +1,679 @@
+'use client'
+
+import { useEffect, useState, useCallback } from 'react'
+import { createClient } from '@/lib/supabase-browser'
+import { useAlert } from '@/lib/alert-context'
+import { useBranch } from '@/lib/branch-context'
+import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck } from 'lucide-react'
+import type { Tables } from '@/types/database'
+import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap } from './pos-types'
+import MemberPickerModal, { MemberAvatar } from './components/MemberPickerModal'
+import BranchModal from './components/BranchModal'
+import ConsultModal from './components/ConsultModal'
+import PaymentModal from './components/PaymentModal'
+import SalesAgencyModal, { type SalesAssignment } from './components/SalesAgencyModal'
+
+type Cat = Tables<'sku_categories'>
+type Grp = Tables<'sku_groups'>
+type Typ = Tables<'sku_types'>
+type KindFilter = 'service' | 'product' | 'deposit'
+
+interface PriceModal { sku: SkuRow; price: string; qty: string }
+
+const KIND_TABS: { key: KindFilter; label: string }[] = [
+  { key: 'service', label: 'บริการ' },
+  { key: 'product', label: 'สินค้า' },
+  { key: 'deposit', label: 'วงเงิน' },
+]
+
+async function generateTxNo(sb: ReturnType<typeof createClient>, branchCode: string) {
+  const now = new Date()
+  const prefix = `TX${branchCode}${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+  const { data } = await sb.from('transactions').select('transaction_no').like('transaction_no', `${prefix}%`).order('transaction_no', { ascending: false }).limit(1)
+  const lastNum = data && data.length > 0 ? parseInt((data[0].transaction_no as string).replace(prefix, '')) || 0 : 0
+  return `${prefix}${String(lastNum + 1).padStart(5, '0')}`
+}
+
+async function generateContractNo(sb: ReturnType<typeof createClient>, branchCode: string, isComplimentary: boolean) {
+  const now = new Date()
+  const contractPrefix = isComplimentary ? 'CP' : 'CC'
+  const prefix = `${contractPrefix}${branchCode}${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data } = await (sb as any).from('transactions').select('contract_no').like('contract_no', `${prefix}%`).order('contract_no', { ascending: false }).limit(1)
+  const lastNum = data && data.length > 0 ? parseInt((data[0].contract_no as string).replace(prefix, '')) || 0 : 0
+  return `${prefix}${String(lastNum + 1).padStart(5, '0')}`
+}
+
+function isLive(sku: Tables<'skus'>) {
+  if (!sku.is_active || !sku.is_visible) return false
+  const now = new Date()
+  if (sku.visible_from && new Date(sku.visible_from) > now) return false
+  if (sku.visible_until && new Date(sku.visible_until) < now) return false
+  return true
+}
+
+function fmt(n: number) { return n.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) }
+
+const inputCls = 'text-gray-900 placeholder-gray-400'
+const selectCls = 'rounded-lg border border-gray-300 text-sm px-2 py-1.5 bg-white text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-40'
+
+export default function PosPage() {
+  const { selectedBranch } = useBranch()
+
+  // SKU browser
+  const [skus, setSkus] = useState<SkuRow[]>([])
+  const [cats, setCats] = useState<Cat[]>([])
+  const [groups, setGroups] = useState<Grp[]>([])
+  const [types, setTypes] = useState<Typ[]>([])
+  const [filteredGroups, setFilteredGroups] = useState<Grp[]>([])
+  const [filteredTypes, setFilteredTypes] = useState<Typ[]>([])
+  const [kindFilter, setKindFilter] = useState<KindFilter | null>(null)
+  const [catFilter, setCatFilter] = useState('')
+  const [groupFilter, setGroupFilter] = useState('')
+  const [typeFilter, setTypeFilter] = useState('')
+  const [skuSearch, setSkuSearch] = useState('')
+  const [priceModal, setPriceModal] = useState<PriceModal | null>(null)
+
+  // Reference data
+  const [allBranches, setAllBranches] = useState<BranchSnap[]>([])
+  const [allStaff, setAllStaff] = useState<ClinicStaff[]>([])
+  const [paymentChannels, setPaymentChannels] = useState<PaymentChannel[]>([])
+  const [complimentaryTypes, setComplimentaryTypes] = useState<ComplimentaryType[]>([])
+
+  // Transaction state
+  const [selectedMember, setSelectedMember] = useState<MemberSnap | null>(null)
+  const [cart, setCart] = useState<CartItem[]>([])
+  const [branchSplits, setBranchSplits] = useState<BranchSplit[]>([])
+  const [consultEntries, setConsultEntries] = useState<ConsultEntry[]>([])
+  const [paymentLines, setPaymentLines] = useState<PaymentLine[]>([])
+  const [discountMode, setDiscountMode] = useState<'amount' | 'pct'>('amount')
+  const [discountInput, setDiscountInput] = useState('')
+  const [notes, setNotes] = useState('')
+
+  // Modal visibility
+  const [showMemberModal, setShowMemberModal] = useState(false)
+  const [showBranchModal, setShowBranchModal] = useState(false)
+  const [showConsultModal, setShowConsultModal] = useState(false)
+  const [showPayModal, setShowPayModal] = useState(false)
+  const [showSalesAgencyModal, setShowSalesAgencyModal] = useState(false)
+
+  // Sales / Agency data
+  const [agencies, setAgencies] = useState<Agency[]>([])
+  const [allUsers, setAllUsers] = useState<UserSnap[]>([])
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
+  const [currentUsername, setCurrentUsername] = useState('')
+  // undefined = not yet loaded; null = loaded but user has no default branch
+  const [userDefaultBranchId, setUserDefaultBranchId] = useState<string | null | undefined>(undefined)
+  const [salesAssignment, setSalesAssignment] = useState<SalesAssignment>({})
+  // Transaction-level primary seller — defaults to logged-in user, updated when modal is applied
+  const [txSellerId, setTxSellerId] = useState<string | null>(null)
+  const [txSellerName, setTxSellerName] = useState('')
+
+  // Wallet balance — refetched whenever selected member changes
+  const [walletBalance, setWalletBalance] = useState<number | null>(null)
+
+  // Save
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const { handleDbError } = useAlert()
+  const [savedTx, setSavedTx] = useState<{ contractNo: string; total: number; memberName: string } | null>(null)
+
+  // Load everything on mount
+  useEffect(() => {
+    const sb = createClient()
+    Promise.all([
+      sb.from('skus').select('*, sku_categories(name,unique_code), sku_groups(name,unique_code), sku_types(name,unique_code)').order('service_id'),
+      sb.from('sku_categories').select('*').eq('is_active', true).order('unique_code'),
+      sb.from('sku_groups').select('*').eq('is_active', true).order('unique_code'),
+      sb.from('sku_types').select('*').eq('is_active', true).order('unique_code'),
+      sb.from('branches').select('id, name, code').eq('is_active', true).order('name'),
+      sb.from('clinic_staff').select('id, name, code, role').eq('is_active', true).order('name'),
+      sb.from('payment_channels').select('id, name, type, sub_type, payment_channel_sub_types(id, name, is_active)').eq('is_active', true).order('sort_order'),
+      sb.from('complimentary_types').select('id, name').eq('is_active', true).order('sort_order'),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (sb as any).from('agencies').select('id, agency_code, first_name, last_name, tax_id, address, is_active').eq('is_active', true).order('agency_code'),
+      sb.from('users').select('id, username, full_name').order('username'),
+      sb.from('user_permissions').select('user_id').eq('feature', 'frontend_pos').eq('granted', true),
+      sb.from('user_permissions').select('user_id'),
+    ]).then(([{ data: s }, { data: c }, { data: g }, { data: t }, { data: b }, { data: st }, { data: pc }, { data: ct }, { data: ag }, { data: us }, { data: posPerm }, { data: anyPerm }]) => {
+      setSkus(((s ?? []) as SkuRow[]).filter(isLive))
+      setCats(c ?? []); setGroups(g ?? []); setFilteredGroups(g ?? []); setTypes(t ?? []); setFilteredTypes(t ?? [])
+      setAllBranches((b ?? []) as BranchSnap[])
+      setAllStaff((st ?? []) as ClinicStaff[])
+      setPaymentChannels((pc ?? []).map((c: Record<string, unknown>) => ({
+        id: c.id as string,
+        name: c.name as string,
+        type: c.type as PaymentChannel['type'],
+        sub_type: c.sub_type as string | null,
+        sub_types: ((c.payment_channel_sub_types ?? []) as Array<{ id: string; name: string; is_active: boolean }>)
+          .filter(s => s.is_active)
+          .map(s => ({ id: s.id, name: s.name })),
+      })))
+      setComplimentaryTypes((ct ?? []) as ComplimentaryType[])
+      setAgencies((ag ?? []) as unknown as Agency[])
+      const posPermIds = new Set((posPerm ?? []).map((r: { user_id: string }) => r.user_id))
+      const anyPermIds = new Set((anyPerm ?? []).map((r: { user_id: string }) => r.user_id))
+      setAllUsers(((us ?? []) as UserSnap[]).filter(u => posPermIds.has(u.id) || !anyPermIds.has(u.id)))
+    })
+    sb.auth.getUser().then(({ data }) => {
+      if (data.user) {
+        setCurrentUserId(data.user.id)
+        sb.from('users').select('username, full_name, default_branch_id').eq('id', data.user.id).single()
+          .then(({ data: u }) => {
+            const uname = u?.username ?? ''
+            setCurrentUsername(uname)
+            setTxSellerId(data.user.id)
+            setTxSellerName(u?.full_name ?? uname)
+            setUserDefaultBranchId(u?.default_branch_id ?? null)
+          })
+      }
+    })
+  }, [])
+
+  // Default revenue branch split to user's home branch (default_branch_id).
+  // Wait until both userDefaultBranchId is resolved and allBranches is loaded.
+  // Falls back to station selectedBranch if user has no default branch configured.
+  useEffect(() => {
+    if (userDefaultBranchId === undefined || allBranches.length === 0) return
+    if (branchSplits.length > 0) return
+    const branch = (userDefaultBranchId ? allBranches.find(b => b.id === userDefaultBranchId) : null) ?? selectedBranch
+    if (!branch) return
+    setBranchSplits([{ branchId: branch.id, branchName: branch.name, branchCode: branch.code, sharePct: 100, amount: 0 }])
+  }, [userDefaultBranchId, allBranches, selectedBranch]) // eslint-disable-line
+
+  // URL param ?member_id pre-fill
+  useEffect(() => {
+    const memberId = new URLSearchParams(window.location.search).get('member_id')
+    if (!memberId) return
+    createClient().from('members').select('id, member_code, first_name, last_name, nickname, phone, gender').eq('id', memberId).single()
+      .then(({ data }) => { if (data) setSelectedMember(data as MemberSnap) })
+  }, [])
+
+  // Fetch live wallet balance via API (service role bypasses RLS)
+  // showPayModal in deps ensures we get fresh balance after an approval
+  useEffect(() => {
+    if (!selectedMember) { setWalletBalance(null); return }
+    fetch(`/api/wallet/balance?member_id=${selectedMember.id}`)
+      .then(r => r.json())
+      .then(d => setWalletBalance(d.balance ?? 0))
+      .catch(() => setWalletBalance(0))
+  }, [selectedMember, showPayModal])
+
+  // SKU browser filters
+  const handleKindFilter = (k: KindFilter) => {
+    setKindFilter(k); setCatFilter(''); setGroupFilter(''); setTypeFilter('')
+    const kg = groups.filter(g => g.kind === k)
+    setFilteredGroups(kg); setFilteredTypes(types.filter(t => kg.some(g => g.id === t.group_id)))
+  }
+  const handleCatFilter = (id: string) => {
+    setCatFilter(id); setGroupFilter(''); setTypeFilter('')
+    const kg = kindFilter ? groups.filter(g => g.kind === kindFilter) : groups
+    const fg = kg.filter(g => !id || g.category_id === id)
+    setFilteredGroups(fg); setFilteredTypes(types.filter(t => fg.some(g => g.id === t.group_id)))
+  }
+  const handleGroupFilter = (id: string) => {
+    setGroupFilter(id); setTypeFilter('')
+    setFilteredTypes(id ? types.filter(t => t.group_id === id) : types.filter(t => filteredGroups.some(g => g.id === t.group_id)))
+  }
+  const activeCats = kindFilter ? cats.filter(c => c.kind === kindFilter) : cats
+  const visibleSkus = skus.filter(s => {
+    if (!kindFilter || s.sku_kind !== kindFilter) return false
+    if (catFilter && s.category_id !== catFilter) return false
+    if (groupFilter && s.group_id !== groupFilter) return false
+    if (typeFilter && s.type_id !== typeFilter) return false
+    if (skuSearch.trim()) {
+      const tokens = skuSearch.trim().toLowerCase().split(/\s+/)
+      return tokens.every(tk => s.service_id.toLowerCase().includes(tk) || s.name.toLowerCase().includes(tk))
+    }
+    return true
+  })
+
+  // Cart ops
+  const addToCart = (sku: SkuRow, qty = 1, unitPrice = sku.price) => {
+    setCart(prev => {
+      const idx = prev.findIndex(i => i.sku.id === sku.id)
+      if (idx >= 0) return prev.map((item, i) => i === idx ? { ...item, qty: item.qty + qty } : item)
+      return [...prev, { sku, qty, unitPrice, staff: [] }]
+    })
+  }
+  const removeFromCart = (skuId: string) => setCart(prev => prev.filter(i => i.sku.id !== skuId))
+  const updateQty = (skuId: string, qty: number) => {
+    if (qty <= 0) { removeFromCart(skuId); return }
+    setCart(prev => prev.map(i => i.sku.id === skuId ? { ...i, qty } : i))
+  }
+  const updatePrice = (skuId: string, price: number) => setCart(prev => prev.map(i => i.sku.id === skuId ? { ...i, unitPrice: price } : i))
+  const handleSalesApply = useCallback((byItem: SalesAssignment) => {
+    setSalesAssignment(byItem)
+    // Derive transaction-level primary seller: highest aggregate share across items
+    const shareMap = new Map<string, { userId: string | null; username: string; fullName: string | null; total: number }>()
+    Object.values(byItem).forEach(a => {
+      a.salespeople.forEach(p => {
+        const prev = shareMap.get(p.username) ?? { userId: p.userId, username: p.username, fullName: p.fullName ?? null, total: 0 }
+        shareMap.set(p.username, { ...prev, total: prev.total + p.sharePct })
+      })
+    })
+    if (shareMap.size > 0) {
+      const primary = Array.from(shareMap.values()).sort((a, b) => b.total - a.total)[0]
+      setTxSellerId(primary.userId)
+      setTxSellerName(primary.fullName ?? primary.username)
+    }
+    const r4 = (n: number) => Math.round(n * 10000) / 10000
+    setCart(prev => prev.map(item => {
+      const lineTotal = item.unitPrice * item.qty
+      const assignment = byItem[item.sku.id]
+      // Keep doctor + performance (staff) entries; replace only sales/agency entries from SalesAgencyModal
+      const nonSalesStaff = item.staff.filter(s => s.role === 'doctor' || s.role === 'staff')
+      const newStaff: CartItem['staff'] = [...nonSalesStaff]
+      if (assignment) {
+        assignment.salespeople.forEach(p => {
+          newStaff.push({ staffId: null, staffName: p.username, role: 'sales', sharePct: p.sharePct, amount: r4(lineTotal * p.sharePct / 100), agencyId: null })
+        })
+        assignment.agencies.forEach(a => {
+          newStaff.push({ staffId: null, staffName: a.agencyName, role: 'agency', sharePct: a.sharePct, amount: r4(lineTotal * a.sharePct / 100), agencyId: a.agencyId })
+        })
+      }
+      return { ...item, staff: newStaff }
+    }))
+    setShowSalesAgencyModal(false)
+  }, [])
+
+  const handleSkuClick = (sku: SkuRow) => {
+    if (sku.price_type === 'open') setPriceModal({ sku, price: String(sku.price), qty: '1' })
+    else addToCart(sku)
+  }
+  const handlePriceModalConfirm = () => {
+    if (!priceModal) return
+    addToCart(priceModal.sku, parseInt(priceModal.qty) || 1, parseFloat(priceModal.price) || 0)
+    setPriceModal(null)
+  }
+
+  // Discount calculation
+  const subtotal = cart.reduce((sum, i) => sum + i.unitPrice * i.qty, 0)
+  const discount = discountMode === 'amount'
+    ? parseFloat(discountInput) || 0
+    : subtotal * (parseFloat(discountInput) || 0) / 100
+  const discountPct = subtotal > 0 ? (discount / subtotal * 100) : 0
+  const total = Math.max(0, subtotal - discount)
+
+  const paid = paymentLines.reduce((sum, l) => sum + l.amount, 0)
+
+  // Confirm
+  const handleConfirm = async () => {
+    if (!selectedMember) { setError('กรุณาเลือกสมาชิก'); return }
+    if (cart.length === 0) { setError('ไม่มีรายการในตะกร้า'); return }
+    if (!selectedBranch) { setError('ยังไม่ได้เลือกสาขา'); return }
+    if (paymentLines.length === 0) { setError('กรุณาเลือกช่องทางชำระ'); return }
+    if (Math.abs(paid - total) > 0.01) { setError(`ยอดชำระไม่ครบ (จ่ายแล้ว ฿${fmt(paid)} / ยอดสุทธิ ฿${fmt(total)})`); return }
+    const totalWalletPay = paymentLines.filter(l => l.channelType === 'wallet').reduce((s, l) => s + l.amount, 0)
+    if (totalWalletPay > 0 && walletBalance !== null && totalWalletPay > walletBalance + 0.01) {
+      setError(`ยอดเงินมัดจำไม่เพียงพอ (มี ฿${fmt(walletBalance)} / จ่าย ฿${fmt(totalWalletPay)})`); return
+    }
+    setError(''); setSaving(true)
+    const sb = createClient()
+    const { data: auth } = await sb.auth.getUser()
+    const userId = auth.user?.id ?? null
+    let username = ''
+    if (userId) { const { data: u } = await sb.from('users').select('username, full_name').eq('id', userId).single(); username = u?.username ?? ''; if (u?.full_name && !txSellerName) setTxSellerName(u.full_name) }
+
+    const txNo = await generateTxNo(sb, selectedBranch.code)
+    const allComplimentary = paymentLines.every(l => l.isComplimentary)
+    const contractNo = await generateContractNo(sb, selectedBranch.code, allComplimentary)
+    const payMethod = paymentLines.every(l => l.isComplimentary) ? 'complimentary'
+      : paymentLines.length === 1 ? paymentLines[0].channelType : 'mixed'
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data: tx, error: txErr } = await (sb as any).from('transactions').insert({
+      transaction_no: txNo, contract_no: contractNo,
+      member_id: selectedMember.id, branch_id: selectedBranch.id,
+      created_by: userId, created_by_username: username,
+      seller_id: txSellerId ?? userId, seller_name: txSellerName || username,
+      subtotal, discount, total,
+      payment_method: payMethod,
+      notes: notes.trim() || null, status: 'pending_approval',
+    }).select().single()
+    if (txErr || !tx) { handleDbError(txErr ?? 'บันทึกไม่สำเร็จ', 'บันทึก Transaction'); setError(txErr?.message ?? 'บันทึกไม่สำเร็จ'); setSaving(false); return }
+
+    // Items
+    const { data: insertedItems, error: itemErr } = await sb.from('transaction_items').insert(
+      cart.map(i => {
+        const ls = i.unitPrice * i.qty
+        return { transaction_id: tx.id, sku_id: i.sku.id, service_id: i.sku.service_id, sku_name: i.sku.name, display_name: i.sku.display_name, unit: i.sku.unit, sku_kind: i.sku.sku_kind, unit_price: i.unitPrice, qty: i.qty, subtotal: ls }
+      })
+    ).select('id')
+    if (itemErr) { handleDbError(itemErr, 'บันทึก Items'); setError(itemErr.message); setSaving(false); return }
+
+    // Item staff — always recompute amount_thb from line subtotal × share_pct,
+    // last entry per (item,role) absorbs rounding remainder so SUM exactly = subtotal.
+    const r4 = (n: number) => Math.round(n * 10000) / 10000
+    const staffRows: { transaction_item_id: string; role: string; staff_id: string | null; agency_id: string | null; staff_name: string; share_pct: number; amount_thb: number }[] = []
+    cart.forEach((item, idx) => {
+      const itemId = insertedItems?.[idx]?.id
+      if (!itemId) return
+      const lineTotal = item.unitPrice * item.qty
+      const eligible = item.staff.filter(s => s.staffId || s.staffName || s.agencyId)
+      // Group by role for rounding-remainder allocation
+      const byRole = new Map<string, typeof eligible>()
+      eligible.forEach(s => { const a = byRole.get(s.role) ?? []; a.push(s); byRole.set(s.role, a) })
+      byRole.forEach(group => {
+        const sumPct = group.reduce((sum, s) => sum + s.sharePct, 0)
+        const amts = group.map(s => r4(lineTotal * s.sharePct / 100))
+        if (Math.abs(sumPct - 100) < 0.01 && group.length > 0) {
+          const sumExceptLast = amts.slice(0, -1).reduce((a, b) => a + b, 0)
+          amts[amts.length - 1] = r4(lineTotal - sumExceptLast)
+        }
+        group.forEach((s, i) => {
+          staffRows.push({
+            transaction_item_id: itemId,
+            role: s.role,
+            staff_id: s.staffId ?? null,
+            agency_id: s.agencyId ?? null,
+            staff_name: s.staffName,
+            share_pct: s.sharePct,
+            amount_thb: amts[i],
+          })
+        })
+      })
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (staffRows.length > 0) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error: e } = await (sb as any).from('transaction_item_staff').insert(staffRows)
+      if (handleDbError(e, 'บันทึก Item Staff')) { setSaving(false); return }
+    }
+
+    if (branchSplits.length > 0) {
+      // Normalize amounts from share_pct against the final transaction total.
+      // Last row absorbs any rounding remainder.
+      const r4 = (n: number) => Math.round(n * 10000) / 10000
+      const computed = branchSplits.map(s => ({ ...s, amount: r4(total * s.sharePct / 100) }))
+      const sumExceptLast = computed.slice(0, -1).reduce((a, b) => a + b.amount, 0)
+      const sumAllPct = computed.reduce((a, b) => a + b.sharePct, 0)
+      if (Math.abs(sumAllPct - 100) < 0.01 && computed.length > 0) {
+        computed[computed.length - 1].amount = r4(total - sumExceptLast)
+      }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error: e } = await (sb as any).from('transaction_branches').insert(computed.map(s => ({
+        transaction_id: tx.id,
+        branch_id: s.branchId,
+        branch_name: s.branchName,
+        branch_code: s.branchCode,
+        share_pct: s.sharePct,
+        amount_thb: s.amount,
+      })))
+      if (handleDbError(e, 'บันทึก Branch Splits')) { setSaving(false); return }
+    }
+
+    const consultRows = consultEntries.filter(c => !!c.staffId).map(c => ({
+      transaction_id: tx.id,
+      staff_id: c.staffId,
+      staff_name: c.staffName,
+      share_pct: c.sharePct,
+      amount_thb: c.amount,
+    }))
+    if (consultRows.length > 0) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error: e } = await (sb as any).from('transaction_consult').insert(consultRows)
+      if (handleDbError(e, 'บันทึก Consult')) { setSaving(false); return }
+    }
+
+    const { error: payErr } = await sb.from('transaction_payments').insert(paymentLines.map(l => ({
+      transaction_id: tx.id,
+      payment_channel_id: l.channelId || null,
+      channel_name: l.channelName,
+      channel_type: l.channelType,
+      sub_type: l.subType || null,
+      amount: l.amount,
+      is_complimentary: l.isComplimentary,
+      complimentary_type_id: l.complimentaryTypeId || null,
+      complimentary_type_name: l.complimentaryTypeName || null,
+    })))
+    if (handleDbError(payErr, 'บันทึก Payments')) { setSaving(false); return }
+
+    setSavedTx({ contractNo, total, memberName: `${selectedMember.first_name} ${selectedMember.last_name}` })
+    setSaving(false)
+  }
+
+  const handleNewSale = () => {
+    setCart([]); setDiscountInput(''); setDiscountMode('amount'); setNotes('')
+    setSelectedMember(null); setConsultEntries([]); setPaymentLines([]); setSavedTx(null)
+    const revBranch = (userDefaultBranchId ? allBranches.find(b => b.id === userDefaultBranchId) : null) ?? selectedBranch
+    if (revBranch) setBranchSplits([{ branchId: revBranch.id, branchName: revBranch.name, branchCode: revBranch.code, sharePct: 100, amount: 0 }])
+    setSalesAssignment({})
+  }
+
+  // Pending approval screen
+  if (savedTx) {
+    return (
+      <div className="flex h-full items-center justify-center bg-gray-100">
+        <div className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-sm p-8 text-center space-y-5">
+          <Clock className="mx-auto text-amber-500" size={52} />
+          <div>
+            <h2 className="text-xl font-bold text-gray-900">ส่งคำขายแล้ว</h2>
+            <p className="text-sm text-gray-500 mt-1">รอการอนุมัติจากผู้มีสิทธิ์</p>
+            <p className="text-xs font-mono text-amber-600 mt-2 bg-amber-50 rounded-lg px-3 py-1.5">{savedTx.contractNo}</p>
+          </div>
+          <div className="bg-gray-50 rounded-xl py-5">
+            <p className="text-3xl font-bold text-gray-900">฿{fmt(savedTx.total)}</p>
+            <p className="text-sm text-gray-500 mt-1">{savedTx.memberName}</p>
+          </div>
+          <div className="flex gap-3">
+            <button onClick={handleNewSale} className="flex-1 rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 transition-colors">ขายรายการใหม่</button>
+            <button onClick={() => window.print()} className="flex items-center gap-1.5 rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-600 hover:bg-gray-50 transition-colors"><Printer size={15} />พิมพ์</button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {showMemberModal && <MemberPickerModal selected={selectedMember} onSelect={setSelectedMember} onClose={() => setShowMemberModal(false)} />}
+      {showBranchModal && <BranchModal splits={branchSplits} allBranches={allBranches} total={total} onChange={setBranchSplits} onClose={() => setShowBranchModal(false)} />}
+      {showConsultModal && <ConsultModal consults={consultEntries} allDoctors={allStaff.filter(s => s.role === 'doctor')} total={total} onChange={setConsultEntries} onClose={() => setShowConsultModal(false)} />}
+      {showPayModal && <PaymentModal total={total} lines={paymentLines} channels={paymentChannels} complimentaryTypes={complimentaryTypes} walletBalance={walletBalance} onChange={setPaymentLines} onClose={() => setShowPayModal(false)} />}
+      {showSalesAgencyModal && (
+        <SalesAgencyModal
+          cart={cart}
+          currentUserId={currentUserId}
+          currentUsername={currentUsername}
+          users={allUsers}
+          agencies={agencies}
+          initialByItem={salesAssignment}
+          onApply={handleSalesApply}
+          onClose={() => setShowSalesAgencyModal(false)}
+        />
+      )}
+      {priceModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+          <div className="bg-white rounded-2xl shadow-2xl w-80 p-6 space-y-4">
+            <div>
+              <p className="text-[10px] font-mono text-indigo-500">{priceModal.sku.service_id}</p>
+              <h3 className="text-base font-bold text-gray-900 mt-0.5">{priceModal.sku.name}</h3>
+              <p className="text-xs text-amber-600 mt-1">Open Price: ฿{fmt(priceModal.sku.price)} – ฿{fmt(priceModal.sku.price_max ?? 0)}</p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">ราคา</label>
+                <div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                  <input type="number" min={priceModal.sku.price} max={priceModal.sku.price_max ?? undefined} value={priceModal.price} onChange={e => setPriceModal(p => p ? { ...p, price: e.target.value } : p)} className="w-full rounded-lg border border-gray-300 pl-7 pr-3 py-2 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" autoFocus />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">จำนวน</label>
+                <input type="number" min={1} value={priceModal.qty} onChange={e => setPriceModal(p => p ? { ...p, qty: e.target.value } : p)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-center focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" />
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={() => setPriceModal(null)} className="flex-1 rounded-xl border border-gray-300 py-2.5 text-sm text-gray-600 hover:bg-gray-50">ยกเลิก</button>
+              <button onClick={handlePriceModalConfirm} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">เพิ่มในตะกร้า</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="flex h-full overflow-hidden bg-gray-100">
+        {/* SKU Browser */}
+        <div className="flex flex-col flex-1 overflow-hidden bg-white border-r border-gray-200">
+          <div className="border-b px-4 py-3 space-y-2.5 flex-shrink-0">
+            <div className="flex items-center justify-between">
+              <h1 className="text-lg font-bold text-gray-900">POS</h1>
+              {kindFilter && <span className="text-xs text-gray-400">{visibleSkus.length} รายการ</span>}
+            </div>
+            <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
+              {KIND_TABS.map(k => (
+                <button key={k.key} onClick={() => handleKindFilter(k.key)} className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-colors ${kindFilter === k.key ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>{k.label}</button>
+              ))}
+            </div>
+            {kindFilter && (
+              <>
+                <div className="flex gap-2 flex-wrap">
+                  <select value={catFilter} onChange={e => handleCatFilter(e.target.value)} className={selectCls}><option value="">ทุก Category</option>{activeCats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                  <select value={groupFilter} onChange={e => handleGroupFilter(e.target.value)} disabled={!catFilter} className={selectCls}><option value="">ทุก Group</option>{filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                  <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} disabled={!groupFilter} className={selectCls}><option value="">ทุก Type</option>{filteredTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+                </div>
+                <div className="relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" /><input value={skuSearch} onChange={e => setSkuSearch(e.target.value)} placeholder="ค้นหา รหัส / ชื่อ..." className={`w-full rounded-lg border border-gray-300 pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} /></div>
+              </>
+            )}
+          </div>
+          <div className="flex-1 overflow-y-auto p-4">
+            {!kindFilter ? (
+              <div className="flex flex-col items-center justify-center h-full gap-3 select-none"><ShoppingCart size={44} strokeWidth={1.5} className="text-gray-200" /><p className="text-sm text-gray-400">กรุณาเลือกหมวดบริการก่อน</p></div>
+            ) : visibleSkus.length === 0 ? (
+              <p className="text-center text-sm text-gray-400 py-16">ไม่พบรายการ</p>
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {visibleSkus.map(sku => {
+                  const inCart = cart.find(i => i.sku.id === sku.id)
+                  return (
+                    <button key={sku.id} onClick={() => handleSkuClick(sku)} className={`text-left rounded-xl border p-3 transition-all hover:shadow-md active:scale-95 ${inCart ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 bg-white hover:border-indigo-200 hover:bg-gray-50'}`}>
+                      <p className="text-[10px] font-mono font-bold text-indigo-500 leading-none">{sku.service_id}</p>
+                      <p className="text-sm font-semibold text-gray-900 mt-1 line-clamp-2 leading-snug">{sku.name}</p>
+                      {sku.unit && <p className="text-[10px] text-gray-400 mt-0.5">{sku.unit}</p>}
+                      <div className="mt-2">{sku.price_type === 'fixed' ? <p className="text-sm font-bold text-gray-900">฿{fmt(sku.price)}</p> : <p className="text-xs font-medium text-amber-600">Open ฿{fmt(sku.price)}–{fmt(sku.price_max ?? 0)}</p>}</div>
+                      {inCart && <p className="mt-1 text-[10px] font-semibold text-indigo-600">× {inCart.qty} ในตะกร้า</p>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Cart */}
+        <div className="w-80 xl:w-96 flex flex-col bg-white flex-shrink-0">
+          {/* Member */}
+          <div className="border-b p-4 flex-shrink-0">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-2">สมาชิก <span className="text-red-400">*</span></p>
+            {selectedMember ? (
+              <div className="flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5">
+                <div className="w-8 h-8 rounded-full overflow-hidden flex-shrink-0"><MemberAvatar gender={selectedMember.gender} /></div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-gray-900 leading-none truncate">{selectedMember.first_name} {selectedMember.last_name}{selectedMember.nickname && <span className="ml-1 text-xs font-normal text-gray-400">({selectedMember.nickname})</span>}</p>
+                  <p className="text-[10px] font-mono text-indigo-500 mt-0.5">{selectedMember.member_code}</p>
+                </div>
+                <button onClick={() => setShowMemberModal(true)} className="flex-shrink-0 text-gray-400 hover:text-indigo-600 p-1 rounded-lg hover:bg-indigo-100"><ArrowLeftRight size={14} /></button>
+              </div>
+            ) : (
+              <button onClick={() => setShowMemberModal(true)} className="w-full flex items-center gap-2 rounded-xl border-2 border-dashed border-red-200 bg-red-50 px-3 py-3 text-sm font-medium text-red-400 hover:border-red-300 hover:text-red-500 transition-colors">
+                <Users size={16} />เลือกสมาชิก
+              </button>
+            )}
+          </div>
+
+          {/* Action buttons: Branch | เซลล์/Agency | Consult | Payment */}
+          <div className="border-b px-4 py-2.5 flex gap-2 flex-shrink-0">
+            <button onClick={() => setShowBranchModal(true)} className="flex-1 flex flex-col items-center gap-0.5 rounded-xl border border-gray-200 py-2 hover:border-indigo-300 hover:bg-indigo-50 transition-colors">
+              <Building2 size={16} className="text-gray-500" />
+              <span className="text-[10px] text-gray-500">สาขา</span>
+              <span className="text-[9px] text-indigo-600 font-medium">{branchSplits.length > 0 ? `${branchSplits.length} สาขา` : '—'}</span>
+            </button>
+            <button onClick={() => setShowSalesAgencyModal(true)} className="flex-1 flex flex-col items-center gap-0.5 rounded-xl border border-gray-200 py-2 hover:border-amber-300 hover:bg-amber-50 transition-colors">
+              <UserCheck size={16} className="text-gray-500" />
+              <span className="text-[10px] text-gray-500">เซลล์/Agency</span>
+              <span className="text-[9px] text-amber-600 font-medium">
+                {cart.some(i => i.staff.some(s => s.role === 'staff' || s.role === 'agency'))
+                  ? `${cart.reduce((n, i) => n + i.staff.filter(s => s.role === 'staff' || s.role === 'agency').length, 0)} รายการ`
+                  : '—'}
+              </span>
+            </button>
+            <button onClick={() => setShowConsultModal(true)} className="flex-1 flex flex-col items-center gap-0.5 rounded-xl border border-gray-200 py-2 hover:border-purple-300 hover:bg-purple-50 transition-colors">
+              <Stethoscope size={16} className="text-gray-500" />
+              <span className="text-[10px] text-gray-500">Consult</span>
+              <span className="text-[9px] text-purple-600 font-medium">{consultEntries.length > 0 ? `${consultEntries.length} หมอ` : '—'}</span>
+            </button>
+            <button onClick={() => setShowPayModal(true)} className={`flex-1 flex flex-col items-center gap-0.5 rounded-xl border py-2 transition-colors ${paymentLines.length > 0 ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 hover:border-indigo-300 hover:bg-indigo-50'}`}>
+              <CreditCard size={16} className={paymentLines.length > 0 ? 'text-emerald-600' : 'text-gray-500'} />
+              <span className={`text-[10px] ${paymentLines.length > 0 ? 'text-emerald-700' : 'text-gray-500'}`}>Payment</span>
+              <span className={`text-[9px] font-medium ${paymentLines.length > 0 ? 'text-emerald-600' : 'text-gray-400'}`}>{paymentLines.length > 0 ? `฿${fmt(paid)}` : 'ยังไม่ได้เลือก'}</span>
+            </button>
+          </div>
+
+          {/* Cart items */}
+          <div className="flex-1 overflow-y-auto">
+            {cart.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full text-gray-300 gap-3"><ShoppingCart size={40} strokeWidth={1.5} /><p className="text-sm">เพิ่มบริการจากด้านซ้าย</p></div>
+            ) : (
+              <div className="divide-y divide-gray-100">
+                {cart.map(item => (
+                  <div key={item.sku.id} className="px-4 py-3 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[10px] font-mono text-indigo-500">{item.sku.service_id}</p>
+                        <p className="text-sm font-medium text-gray-900 leading-snug line-clamp-2">{item.sku.name}</p>
+                      </div>
+                      <button onClick={() => removeFromCart(item.sku.id)} className="text-red-400 hover:text-red-600 flex-shrink-0 transition-colors mt-0.5"><X size={14} /></button>
+                    </div>
+                    {item.sku.price_type === 'open' && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-amber-600 font-medium">Open Price</span>
+                        <div className="relative flex-1"><span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400">฿</span><input type="number" min={item.sku.price} max={item.sku.price_max ?? undefined} value={item.unitPrice} onChange={e => updatePrice(item.sku.id, parseFloat(e.target.value) || 0)} className={`w-full rounded border border-amber-300 bg-amber-50 pl-5 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-amber-400 ${inputCls}`} /></div>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <button onClick={() => updateQty(item.sku.id, item.qty - 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
+                        <input type="number" min={1} value={item.qty} onChange={e => updateQty(item.sku.id, parseInt(e.target.value) || 1)} onFocus={e => e.currentTarget.select()} className="w-10 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+                        <button onClick={() => updateQty(item.sku.id, item.qty + 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
+                      </div>
+                      <p className="text-sm font-bold text-gray-900">฿{fmt(item.unitPrice * item.qty)}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Summary */}
+          <div className="border-t p-4 space-y-3 flex-shrink-0">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-gray-500"><span>ยอดรวม</span><span>฿{fmt(subtotal)}</span></div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-gray-500 flex-shrink-0">ส่วนลด</span>
+                <div className="flex items-center gap-1.5 flex-1 justify-end">
+                  <button onClick={() => setDiscountMode(m => m === 'amount' ? 'pct' : 'amount')} className="text-[10px] border border-gray-300 rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-50">
+                    {discountMode === 'amount' ? '฿' : '%'}
+                  </button>
+                  <div className="relative w-24">
+                    <input type="number" min={0} value={discountInput} onChange={e => setDiscountInput(e.target.value)} placeholder="0" className={`w-full rounded border border-gray-300 pl-2 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} />
+                  </div>
+                </div>
+              </div>
+              {discount > 0 && <p className="text-[10px] text-right text-gray-400">ส่วนลด ฿{fmt(discount)} ({discountPct.toFixed(1)}%)</p>}
+              <div className="flex justify-between font-bold text-gray-900 text-base pt-1.5 border-t border-gray-200">
+                <span>ยอดสุทธิ</span>
+                <span className="text-lg text-indigo-700">฿{fmt(total)}</span>
+              </div>
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-1">หมายเหตุ</p>
+              <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} placeholder="บันทึกเพิ่มเติม..." className={`w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} />
+            </div>
+            {error && <p className="text-xs text-red-600 bg-red-50 rounded px-3 py-2">{error}</p>}
+            <button onClick={handleConfirm} disabled={saving || cart.length === 0} className="w-full rounded-xl bg-indigo-600 py-3.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors">
+              {saving ? 'กำลังบันทึก...' : `ส่งคำขาย · ฿${fmt(total)}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}

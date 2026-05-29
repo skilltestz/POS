@@ -1,0 +1,390 @@
+'use client'
+
+import { useEffect, useState, use } from 'react'
+import { createClient } from '@/lib/supabase-browser'
+import { useRouter } from 'next/navigation'
+import { ArrowLeft, Save } from 'lucide-react'
+import {
+  isValidKind, KIND_TITLES, KIND_DB, KIND_LABEL,
+  generateSkuInternalId, type SkuKind,
+} from '@/lib/sku-helpers'
+import type { Tables } from '@/types/database'
+
+type Cat = Tables<'sku_categories'>
+type Grp = Tables<'sku_groups'>
+type Typ = Tables<'sku_types'>
+type Unit = Tables<'sku_units'>
+
+const inputCls = 'w-full rounded-lg border border-gray-300 bg-white text-gray-900 placeholder-gray-400 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500'
+const selectCls = 'w-full rounded-lg border border-gray-300 bg-white text-gray-900 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500'
+const labelCls = 'block text-xs font-semibold text-gray-600 mb-1.5'
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+      <div className="px-5 py-3 border-b bg-gray-50">
+        <h2 className="text-sm font-semibold text-gray-700">{title}</h2>
+      </div>
+      <div className="p-5 space-y-4">{children}</div>
+    </div>
+  )
+}
+
+export default function NewSkuKindPage({ params }: { params: Promise<{ kind: string }> }) {
+  const { kind: rawKind } = use(params)
+  const router = useRouter()
+
+  if (!isValidKind(rawKind)) { router.push('/backend'); return null }
+  const kind = rawKind as SkuKind
+  const dbKind = KIND_DB[kind]
+  const titles = KIND_TITLES[kind]
+
+  const [cats, setCats] = useState<Cat[]>([])
+  const [groups, setGroups] = useState<Grp[]>([])
+  const [types, setTypes] = useState<Typ[]>([])
+  const [units, setUnits] = useState<Unit[]>([])
+  const [filteredGroups, setFilteredGroups] = useState<Grp[]>([])
+  const [filteredTypes, setFilteredTypes] = useState<Typ[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const [form, setForm] = useState({
+    service_id: '',
+    category_id: '',
+    group_id: '',
+    type_id: '',
+    name: '',
+    display_name: '',
+    unit: '',
+    price_type: 'fixed' as 'fixed' | 'open',
+    price: '',
+    price_max: '',
+    received_value: '',
+    visible_from: '',
+    visible_until: '',
+    is_active: true,
+    is_visible: true,
+    notes: '',
+  })
+
+  useEffect(() => {
+    const supabase = createClient()
+    Promise.all([
+      supabase.from('sku_categories').select('*').eq('kind', dbKind).eq('is_active', true).order('unique_code'),
+      supabase.from('sku_groups').select('*').eq('kind', dbKind).eq('is_active', true).order('unique_code'),
+      supabase.from('sku_types').select('*').eq('kind', dbKind).eq('is_active', true).order('unique_code'),
+      ...(kind !== 'amount'
+        ? [createClient().from('sku_units').select('*').eq('kind', kind).eq('is_active', true).order('sort_order')]
+        : [Promise.resolve({ data: [] })]),
+    ]).then(([{ data: c }, { data: g }, { data: t }, { data: u }]) => {
+      setCats(c ?? [])
+      setGroups(g ?? [])
+      setFilteredGroups(g ?? [])
+      setTypes(t ?? [])
+      setFilteredTypes(t ?? [])
+      setUnits((u as Unit[]) ?? [])
+    })
+  }, [dbKind, kind])
+
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) =>
+    setForm(f => ({ ...f, [k]: v }))
+
+  const handleCatChange = (id: string) => {
+    set('category_id', id)
+    set('group_id', '')
+    set('type_id', '')
+    const fg = groups.filter(g => g.category_id === id)
+    setFilteredGroups(fg)
+    setFilteredTypes(types.filter(t => fg.some(g => g.id === t.group_id)))
+  }
+
+  const handleGrpChange = (id: string) => {
+    set('group_id', id)
+    set('type_id', '')
+    setFilteredTypes(types.filter(t => t.group_id === id))
+  }
+
+  const conversionRatio = (() => {
+    const p = parseFloat(form.price)
+    const v = parseFloat(form.received_value)
+    if (!p || !v || p <= 0 || v <= 0) return null
+    const gcd = (a: number, b: number): number => b === 0 ? a : gcd(b, a % b)
+    const scale = 100
+    const pi = Math.round(p * scale)
+    const vi = Math.round(v * scale)
+    const d = gcd(pi, vi)
+    return `${pi / d} : ${vi / d}`
+  })()
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    if (!form.service_id || !form.category_id || !form.group_id || !form.type_id || !form.name || !form.price) {
+      setError('กรุณากรอกข้อมูลที่จำเป็นให้ครบ')
+      return
+    }
+    if (kind === 'amount' && !form.received_value) {
+      setError('กรุณาระบุมูลค่าที่จะได้รับ')
+      return
+    }
+    if (form.price_type === 'open' && !form.price_max) {
+      setError('Open Price ต้องระบุราคาสูงสุด')
+      return
+    }
+    setSaving(true)
+    const supabase = createClient()
+    const internalId = await generateSkuInternalId(supabase, kind)
+    const { error: err } = await supabase.from('skus').insert({
+      service_id: form.service_id.trim().toUpperCase(),
+      sku_kind: dbKind,
+      internal_id: internalId,
+      category_id: form.category_id,
+      group_id: form.group_id,
+      type_id: form.type_id,
+      name: form.name.trim(),
+      display_name: form.display_name.trim() || form.name.trim(),
+      unit: form.unit || null,
+      price_type: form.price_type,
+      price: parseFloat(form.price),
+      price_max: form.price_max ? parseFloat(form.price_max) : null,
+      received_value: kind === 'amount' && form.received_value ? parseFloat(form.received_value) : null,
+      visible_from: form.visible_from || null,
+      visible_until: form.visible_until || null,
+      is_active: form.is_active,
+      is_visible: form.is_visible,
+      notes: form.notes.trim() || null,
+    })
+    setSaving(false)
+    if (err) { setError(err.message); return }
+    router.push(`/backend/skus/${kind}`)
+  }
+
+  return (
+    <div className="min-h-full bg-gray-100">
+      <div className="border-b bg-white px-6 py-4 flex items-center gap-3">
+        <button onClick={() => router.back()} className="text-gray-400 hover:text-gray-600 transition-colors">
+          <ArrowLeft size={18} />
+        </button>
+        <div>
+          <h1 className="text-xl font-bold text-gray-900">{titles.new}</h1>
+          <p className="text-xs text-gray-400 mt-0.5">{titles.sectionLabel}</p>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="max-w-3xl mx-auto p-6 space-y-5">
+        {error && (
+          <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>
+        )}
+
+        <Section title="ข้อมูลพื้นฐาน">
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>รหัส Service ID *</label>
+              <input type="text" value={form.service_id}
+                onChange={e => set('service_id', e.target.value.toUpperCase())}
+                placeholder={kind === 'service' ? 'เช่น FIL00104' : kind === 'product' ? 'เช่น PRD00101' : 'เช่น AMT00101'}
+                className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>ประเภท</label>
+              <div className="px-3 py-2 text-sm text-gray-600 bg-gray-50 rounded-lg border border-gray-200">
+                {KIND_LABEL[kind]}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className={labelCls}>Category *</label>
+              <select value={form.category_id} onChange={e => handleCatChange(e.target.value)} className={selectCls}>
+                <option value="">— เลือก —</option>
+                {cats.map(c => <option key={c.id} value={c.id}>{c.unique_code} · {c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Group *</label>
+              <select value={form.group_id} onChange={e => handleGrpChange(e.target.value)}
+                disabled={!form.category_id} className={selectCls}>
+                <option value="">— เลือก —</option>
+                {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.unique_code} · {g.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={labelCls}>Type *</label>
+              <select value={form.type_id} onChange={e => set('type_id', e.target.value)}
+                disabled={!form.group_id} className={selectCls}>
+                <option value="">— เลือก —</option>
+                {filteredTypes.map(t => <option key={t.id} value={t.id}>{t.unique_code} · {t.name}</option>)}
+              </select>
+            </div>
+          </div>
+        </Section>
+
+        <Section title="ชื่อ">
+          <div>
+            <label className={labelCls}>ชื่อในระบบ *</label>
+            <input type="text" value={form.name}
+              onChange={e => { set('name', e.target.value); if (!form.display_name) set('display_name', e.target.value) }}
+              placeholder="ชื่อที่ใช้อ้างอิงภายใน" className={inputCls} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>ชื่อบนใบเสร็จ</label>
+              <input type="text" value={form.display_name}
+                onChange={e => set('display_name', e.target.value)}
+                placeholder="หากว่างจะใช้ชื่อในระบบ" className={inputCls} />
+            </div>
+            {kind !== 'amount' && units.length > 0 && (
+              <div>
+                <label className={labelCls}>หน่วย</label>
+                <select value={form.unit} onChange={e => set('unit', e.target.value)} className={selectCls}>
+                  <option value="">— ไม่ระบุ —</option>
+                  {units.map(u => <option key={u.id} value={u.name}>{u.name}</option>)}
+                </select>
+              </div>
+            )}
+          </div>
+        </Section>
+
+        <Section title="ราคา">
+          {kind === 'amount' ? (
+            <div className="flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+              <span className="inline-block w-3 h-3 rounded-full bg-slate-800 flex-shrink-0" />
+              <div>
+                <p className="text-sm font-medium text-gray-900">Fix Price</p>
+                <p className="text-xs text-gray-400">ราคาคงที่ (Amount Type บังคับ Fixed)</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-6 pt-1">
+              {(['fixed', 'open'] as const).map(pt => (
+                <label key={pt} className="flex items-center gap-2 cursor-pointer">
+                  <input type="radio" name="price_type" value={pt}
+                    checked={form.price_type === pt}
+                    onChange={() => { set('price_type', pt); if (pt === 'fixed') set('price_max', '') }}
+                    className="accent-slate-800" />
+                  <div>
+                    <p className="text-sm font-medium text-gray-900">{pt === 'fixed' ? 'Fix Price' : 'Open Price'}</p>
+                    <p className="text-xs text-gray-400">{pt === 'fixed' ? 'ราคาคงที่' : 'ปรับได้ในช่วงที่กำหนด'}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+          )}
+
+          {kind === 'amount' ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-4 items-end">
+                <div>
+                  <label className={labelCls}>ราคา (Price) *</label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                    <input type="number" min="0" step="0.01" value={form.price}
+                      onChange={e => set('price', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                  </div>
+                </div>
+                <div>
+                  <label className={labelCls}>มูลค่าที่จะได้รับ (Value to receive) *</label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                    <input type="number" min="0" step="0.01" value={form.received_value}
+                      onChange={e => set('received_value', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                  </div>
+                </div>
+              </div>
+              {conversionRatio && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-gray-500">อัตราแลกเปลี่ยน:</span>
+                  <span className="inline-flex items-center rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-sm font-semibold text-indigo-700">
+                    {conversionRatio}
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelCls}>{form.price_type === 'open' ? 'ราคาเริ่มต้น (ต่ำสุด) *' : 'ราคา *'}</label>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                  <input type="number" min="0" step="0.01" value={form.price}
+                    onChange={e => set('price', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                </div>
+              </div>
+              {form.price_type === 'open' && (
+                <div>
+                  <label className={labelCls}>ราคาสูงสุด *</label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                    <input type="number" min="0" step="0.01" value={form.price_max}
+                      onChange={e => set('price_max', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </Section>
+
+        <Section title="การแสดงผลบน POS">
+          <p className="text-xs text-gray-400 -mt-1">ไม่ระบุวันที่ = แสดงตลอดเวลา</p>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>เริ่มแสดง (Bangkok)</label>
+              <input type="datetime-local" value={form.visible_from}
+                onChange={e => set('visible_from', e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className={labelCls}>สิ้นสุด</label>
+              <input type="datetime-local" value={form.visible_until}
+                onChange={e => set('visible_until', e.target.value)} className={inputCls} />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelCls}>สถานะการใช้งาน</label>
+              <div className="flex gap-4 pt-1">
+                {[true, false].map(v => (
+                  <label key={String(v)} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="is_active" checked={form.is_active === v}
+                      onChange={() => set('is_active', v)} className="accent-slate-800" />
+                    <span className="text-sm text-gray-700">{v ? 'ใช้งาน' : 'ไม่ใช้งาน'}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className={labelCls}>แสดงผลบน POS</label>
+              <div className="flex gap-4 pt-1">
+                {[true, false].map(v => (
+                  <label key={String(v)} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="radio" name="is_visible" checked={form.is_visible === v}
+                      onChange={() => set('is_visible', v)} className="accent-slate-800" />
+                    <span className="text-sm text-gray-700">{v ? 'แสดงผล' : 'ซ่อน'}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Section>
+
+        <Section title="หมายเหตุ">
+          <textarea value={form.notes} onChange={e => set('notes', e.target.value)}
+            rows={3} placeholder="คำอธิบายเพิ่มเติม..."
+            className={inputCls + ' resize-none'} />
+        </Section>
+
+        <div className="flex gap-3 pb-8">
+          <button type="button" onClick={() => router.back()}
+            className="flex-1 rounded-xl border border-gray-300 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+            ยกเลิก
+          </button>
+          <button type="submit" disabled={saving}
+            className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-slate-800 py-3 text-sm font-semibold text-white hover:bg-slate-700 transition-colors disabled:opacity-60">
+            <Save size={15} />
+            {saving ? 'กำลังบันทึก...' : `บันทึก ${KIND_LABEL[kind]}`}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

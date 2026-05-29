@@ -1,0 +1,204 @@
+Clinic-CRM — Compact Codebase Map
+Updated: 2026-05-26 (rev 4)
+Format: PATH | PURPOSE | KEY EXPORTS / INTERFACES | DB TABLES TOUCHED
+===========================================================================
+
+ROOT
+middleware.ts              | Supabase session refresh on every request (Next.js middleware)     | updateSession()             | —
+next.config.ts             | Next.js build config                                               | —                           | —
+tsconfig.json              | TypeScript compiler config (path alias @/ → root)                  | —                           | —
+package.json               | deps: next, supabase, react-hook-form, lucide-react, xlsx          | —                           | —
+
+APP — ROOT
+app/layout.tsx             | Root HTML shell; wraps <AlertProvider>                             | RootLayout                  | —
+app/page.tsx               | Redirect / → /login                                                | —                           | —
+app/globals.css            | Tailwind base + global CSS tokens                                  | —                           | —
+
+APP — AUTH
+app/(auth)/layout.tsx                          | Centered card wrapper for auth pages               | AuthLayout           | —
+app/(auth)/login/page.tsx                      | Email+password login; calls /api/auth/log-login    | LoginPage            | user_login_logs(w), users(w)
+app/(auth)/select-portal/page.tsx              | Choose portal; canAccessBackend() gates backend    | SelectPortalPage     | user_permissions(r)
+
+APP — BACKEND (layout)
+app/(backend)/layout.tsx                       | Sidebar nav, permission guard, BranchProvider      | BackendLayout        | users(r), user_permissions(r)
+
+APP — BACKEND (core pages)
+app/(backend)/backend/page.tsx                 | Redirect stub → /backend/approvals                 | —                    | —
+app/(backend)/backend/approvals/page.tsx       | Approve/reject transactions; tabs: pending/approved/rejected | ApprovalsPage | transactions(r,w)
+app/(backend)/backend/branches/page.tsx        | CRUD branches (branch_no, code, name, is_active)   | BranchesPage         | branches(r,w), users(r)
+app/(backend)/backend/bundle/page.tsx          | Bundle list stub                                   | —                    | —
+app/(backend)/backend/bundle/new/page.tsx      | Bundle create stub                                 | —                    | —
+app/(backend)/backend/sales-staff/usermanagement/page.tsx | CRUD sales staff; per-user dashboard canvas via DashboardCanvasConfigurator | UserMgmtPage | branches(r), users(r) [API→users,user_permissions,user_change_logs]
+app/(backend)/backend/sales-staff/userrole/page.tsx       | CRUD roles + assign dashboards per role; preview modal with chart samples | UserRolePage | roles(r,w), dashboards(r), role_dashboards(r,w), users(r,w role_id)
+app/(backend)/backend/users/page.tsx           | User list + permission tree (bidirectional cascade) | UsersPage            | users(r), user_permissions(r,w)
+
+APP — BACKEND (reports)
+app/(backend)/backend/reports/page.tsx                          | Redirect stub                              | —              | —
+app/(backend)/backend/reports/general/sales/page.tsx            | รายการขาย (ของฉัน)                         | GeneralSalesPage | transactions(r)
+app/(backend)/backend/reports/general/daily/page.tsx            | สรุปยอดขายรายวัน (สาขาของฉัน)              | GeneralDailyPage | transactions(r), users(r)
+app/(backend)/backend/reports/general/services/page.tsx         | ยอดขายรายบริการ [DEPRECATED→backoffice]    | —              | transaction_items(r)
+app/(backend)/backend/reports/backoffice/summary/page.tsx       | สรุปรายสาขา                                | SummaryPage    | transactions(r)
+app/(backend)/backend/reports/backoffice/daily/page.tsx         | สรุปยอดขายรายวัน (ทุกสาขา)                 | DailyPage      | transactions(r)
+app/(backend)/backend/reports/backoffice/dailypayment/page.tsx  | สรุปการชำระเงินรายวัน + export XLSX        | DailyPayPage   | transactions(r)+transaction_payments(r)+branches(r)+members(r)
+app/(backend)/backend/reports/backoffice/services/page.tsx      | ยอดขายรายบริการ (ทุกสาขา)                  | ServicesPage   | transaction_items(r)+joins(transactions,skus)
+app/(backend)/backend/reports/backoffice/commission/page.tsx    | ค่ามือ [DEPRECATED→staffcommission]        | —              | job_order_item_tasks(r)+joins
+app/(backend)/backend/reports/backoffice/staffcommission/page.tsx | ค่ามือ Staff (therapist); export XLSX     | StaffCommPage  | job_order_item_tasks(r)+joins(job_orders,clinic_staff,service_tasks,job_order_items,service_balance,skus)
+app/(backend)/backend/reports/backoffice/doctordf/page.tsx      | DF แพทย์ (doctor); export XLSX             | DoctorDFPage   | job_order_item_tasks(r)+joins(same as staffcommission)
+app/(backend)/backend/reports/accounting/payments/page.tsx      | สรุปยอดชำระ                                | PaymentsPage   | transactions(r)+transaction_payments(r)
+app/(backend)/backend/reports/accounting/deposit-lineage/page.tsx | สายการใช้ deposit (debit→credit allocation) | DepositLineagePage | deposit_transactions(r)+transactions(r)+members(r)
+app/(backend)/backend/reports/special/customers/page.tsx        | ข้อมูลลูกค้า                               | CustomerRptPage | members(r)
+
+APP — BACKEND (SKU management)
+app/(backend)/backend/skus/[kind]/page.tsx         | SKU list (service|product|deposit); TaskLinkPopup (service only) | SkuListPage | skus(r), sku_categories(r), sku_groups(r), sku_types(r), service_tasks(r), service_task_groups(r), sku_service_tasks(r,w)
+app/(backend)/backend/skus/[kind]/new/page.tsx     | Create / edit SKU form                       | SkuFormPage      | skus(w), sku_categories(r), sku_groups(r), sku_types(r), sku_units(r)
+app/(backend)/backend/skus/[kind]/categories/page.tsx | CRUD SKU categories                       | CategoriesPage   | sku_categories(r,w)
+app/(backend)/backend/skus/[kind]/groups/page.tsx  | CRUD SKU groups                              | GroupsPage       | sku_groups(r,w), sku_categories(r)
+app/(backend)/backend/skus/[kind]/types/page.tsx   | CRUD SKU types                               | TypesPage        | sku_types(r,w), sku_categories(r), sku_groups(r)
+app/(backend)/backend/skus/[kind]/units/page.tsx   | CRUD SKU units                               | UnitsPage        | sku_units(r,w)
+app/(backend)/backend/skus/service/task-groups/page.tsx | CRUD service task groups               | TaskGroupsPage   | service_task_groups(r,w)
+app/(backend)/backend/skus/service/tasks/page.tsx  | CRUD service tasks; assign to group          | TasksPage        | service_tasks(r,w), service_task_groups(r)
+
+APP — BACKEND (settings)
+app/(backend)/backend/settings/clinic-staff/therapist/page.tsx | CRUD therapist (role=therapist)   | TherapistPage  | clinic_staff(r,w)
+app/(backend)/backend/settings/clinic-staff/doctor/page.tsx    | CRUD doctor (role=doctor)         | DoctorPage     | clinic_staff(r,w)
+app/(backend)/backend/settings/clinic-staff/agency/page.tsx    | CRUD agency — full form           | AgencyPage     | agencies(r,w)
+app/(backend)/backend/settings/complimentary-types/page.tsx    | CRUD complimentary types          | ComplTypesPage | complimentary_types(r,w)
+app/(backend)/backend/settings/payment-channels/page.tsx       | CRUD payment channels             | PayChanPage    | payment_channels(r,w)
+
+APP — FRONTEND (layout)
+app/(frontend)/layout.tsx  | Top nav, permission guard, BranchProvider                          | FrontendLayout              | users(r), user_permissions(r)
+
+APP — FRONTEND (pages)
+app/(frontend)/frontend/page.tsx             | Dashboard: BranchCard — station branch selector            | DashboardPage   | branches(r via ctx), users(r via ctx)
+app/(frontend)/frontend/members/new/page.tsx | Create member form (multi-step)                            | NewMemberPage   | members(r,w), users(r), dropdown_configs(r)
+app/(frontend)/frontend/customers/page.tsx   | Member list, detail panel, edit modal                      | CustomersPage   | members(r,w), users(r), customer_edit_logs(w)
+app/(frontend)/frontend/appointments/page.tsx | Appointments stub                                         | —               | —
+app/(frontend)/frontend/patients/page.tsx    | Patients stub                                              | —               | —
+app/(frontend)/frontend/records/page.tsx     | Records stub                                               | —               | —
+app/(frontend)/frontend/job-orders/page.tsx  | Job Order: ตัดบริการ, assign therapist, confirm            | JobOrderPage    | branches(r), users(r), clinic_staff(r), members(r), service_balance(r), bundles(r) [API→job_orders,job_order_items,job_order_therapists,service_balance,job_order_item_tasks]
+app/(frontend)/frontend/opd/page.tsx         | OPD visit: สร้าง/void, link transactions                  | OpdPage         | members(r), transactions(r), opd_visits(r,w), opd_visit_transactions(r,w), users(r)
+app/(frontend)/frontend/pos/page.tsx         | POS: SKU browser, cart, checkout, save                     | POSPage         | skus(r), sku_categories(r), sku_groups(r), sku_types(r), branches(r), clinic_staff(r), payment_channels(r), complimentary_types(r), agencies(r), users(r), user_permissions(r), members(r), transactions(w), transaction_items(w), transaction_item_staff(w), transaction_branches(w), transaction_consult(w), transaction_payments(w)
+
+APP — FRONTEND (POS sub-components)
+app/(frontend)/frontend/pos/pos-types.ts                     | Shared TS interfaces (no DB)           | CartItem, BranchSplit, PaymentLine, …  | —
+app/(frontend)/frontend/pos/components/MemberPickerModal.tsx | Search & select member                 | MemberPickerModal                      | members(r)
+app/(frontend)/frontend/pos/components/BranchModal.tsx       | Branch revenue split modal             | BranchModal                            | —
+app/(frontend)/frontend/pos/components/ConsultModal.tsx      | Doctor consult referral modal          | ConsultModal                           | —
+app/(frontend)/frontend/pos/components/PaymentModal.tsx      | Multi-channel payment modal            | PaymentModal                           | —
+app/(frontend)/frontend/pos/components/SalesAgencyModal.tsx  | Sales staff + agency assignment        | SalesAgencyModal, SalesAssignment      | —
+app/(frontend)/frontend/pos/components/StaffModal.tsx        | Per-item staff/agency/doctor modal     | StaffModal                             | —
+app/(frontend)/frontend/job-orders/CommissionModal.tsx       | Commission task picker per JO item     | CommissionModal                        | sku_service_tasks(r), service_tasks(r)
+
+APP — API ROUTES
+app/api/auth/log-login/route.ts           | POST: log login + update last_login_at             | POST handler | user_login_logs(w), users(w)
+app/api/auth/change-password/route.ts     | POST: change own password (admin client)           | POST handler | — (Supabase Auth only)
+app/api/admin/users/route.ts              | GET/POST/PATCH/DELETE: manage sales staff accounts  | CRUD handlers | users(r,w), user_permissions(r,w), user_change_logs(w)
+app/api/approvals/confirm/route.ts        | POST: confirm TX → invoice/receipt + service_balance/wallet | POST handler | user_permissions(r), transactions(r,w), transaction_payments(r), users(r), service_balance(w), bundle_items(r), deposit_wallets(r,w), deposit_transactions(w)
+app/api/job-orders/route.ts               | GET: list pending JOs; POST: create JO + lock balance | CRUD handlers | user_permissions(r), job_orders(r,w), job_order_items(w), service_balance(r,w), branches(r), job_order_therapists(w)
+app/api/job-orders/[id]/route.ts          | GET: single JO; PATCH: confirm (write tasks, deduct); DELETE: cancel | handlers | user_permissions(r), job_orders(r,w), service_balance(r,w), job_order_item_tasks(w)
+app/api/wallet/balance/route.ts           | GET: read deposit_wallets.balance for a member (admin client) | GET handler | deposit_wallets(r)
+
+COMPONENTS (shared)
+components/DashboardCanvasConfigurator.tsx | Modal: per-user dashboard canvas (pick + reorder from role-allowed list); shows role assignment | DashboardCanvasConfigurator | users(r,w role_id), roles(r), dashboards(r), role_dashboards(r), user_dashboard_overrides(r,w), user_dashboard_layouts(r,w)
+
+LIB
+lib/alert-context.tsx      | AlertProvider + useAlert; showError/showWarning/showInfo + handleDbError() global popup | AlertProvider, useAlert | —
+lib/dashboard-registry.tsx | Render registry: dashboard_key → React widget (StatCard, recharts Bar/Pie); DashboardContext shape | DashboardRegistry, DashboardContext | —
+lib/branch-context.tsx     | BranchProvider + useBranch; priority: localStorage → default_branch_id → first | BranchProvider, useBranch | branches(r), users(r)
+lib/permissions.ts         | Feature flags; FEATURE_CHILDREN/PARENT tree; loadUserPermissions(); can(); canAccessBackend() | BACKEND_FEATURES, FRONTEND_FEATURES, ALL_FEATURES, FEATURE_LABELS, FEATURE_CHILDREN, FEATURE_PARENT, FEATURE_GROUPS | user_permissions(r)
+lib/sku-helpers.ts         | Price formatting; KIND_TITLES/DB/LABEL/TABS; isValidKind()          | formatPrice, KIND_TITLES, KIND_DB, KIND_LABEL, isValidKind, SkuKind | —
+lib/supabase.ts            | Re-export createClient from supabase-browser                        | createClient    | —
+lib/supabase-browser.ts    | Client-side Supabase (createBrowserClient)                          | createClient    | —
+lib/supabase-server.ts     | Server-side Supabase (cookies-based)                                | createClient    | —
+
+TYPES
+types/database.ts          | Supabase-generated DB types (~2000 lines)                           | Database, Tables<T>, Insert<T> | ALL
+types/index.ts             | Legacy domain types                                                | User, Patient, Appointment  | —
+
+===========================================================================
+DB TABLES — QUICK REFERENCE  (r=read  w=write)
+===========================================================================
+
+-- USERS & AUTH
+branches            | id, branch_no, code(3char), name, address, tax_id, is_active, created_by_username, updated_at
+users               | id, username, full_name, email, staff_no, is_active, default_branch_id, role_id(→roles), last_login_at, created_at
+user_permissions    | user_id, feature, granted  (zero rows = super-admin bypass)
+roles               | id, name, description, created_at
+dashboards          | id, name, dashboard_key(unique, maps to DashboardRegistry), is_active, sort_order
+role_dashboards     | role_id(→roles), dashboard_id(→dashboards)   UNIQUE(role_id,dashboard_id)
+user_dashboard_overrides | user_id, dashboard_id  -- subset of role's dashboards user picked
+user_dashboard_layouts   | user_id, dashboard_id, sort_order  -- canvas order per user
+user_login_logs     | id, user_id, logged_at
+user_change_logs    | id, user_id, changed_by, field_name, old_value, new_value, created_at
+dropdown_configs    | id, name, is_active, sort_order
+
+-- MEMBERS
+members             | id, member_code, first_name, last_name, nickname, phone, gender, ...
+customer_edit_logs  | id, member_id, changed_by, field_name, old_value, new_value, created_at
+
+-- CLINIC STAFF
+clinic_staff        | id, name, code, role('therapist'|'doctor'), sort_order, is_active
+agencies            | id, agency_code, first_name, last_name, tax_id, address, is_active, ...
+
+-- SKU
+skus                | id, internal_id, service_id, name, display_name, sku_kind, unit, price, price_type, price_max, is_active, is_visible, visible_from, visible_until, category_id, group_id, type_id
+sku_categories      | id, name, unique_code, kind, is_active
+sku_groups          | id, name, unique_code, kind, category_id, is_active
+sku_types           | id, name, unique_code, kind, group_id, is_active
+sku_units           | id, name, kind, sort_order, is_active
+service_task_groups | id, name, is_active, created_at
+service_tasks       | id, group_id(→service_task_groups), name, amount, unit('baht'|'percent'), calc_by_qty_doctor, calc_by_qty_therapist, is_active, created_at
+sku_service_tasks   | id, sku_id(→skus), task_id(→service_tasks)  UNIQUE(sku_id,task_id)
+
+-- TRANSACTIONS
+transactions        | id, transaction_no, contract_no, invoice_no, receipt_no, branch_id, member_id, subtotal, discount, total, payment_method, notes, status('pending_approval'|'confirmed'|'cancelled'), created_by, created_by_username, approved_by, approved_by_username, approved_at, created_at
+transaction_items   | id, transaction_id, sku_id, service_id, sku_name, display_name, unit, sku_kind, unit_price, qty, subtotal, net_amount
+transaction_item_staff | id, transaction_item_id, staff_id(nullable), agency_id(nullable), staff_name, role, share_pct
+transaction_payments | id, transaction_id, payment_channel_id, channel_name, channel_type, sub_type, amount, is_complimentary, complimentary_type_id, complimentary_type_name
+transaction_branches | id, transaction_id, branch_id, share_pct
+transaction_consult  | id, transaction_id, staff_id, share_pct
+payment_channels    | id, name, type('cash'|'credit'|'transfer'|'wallet'), sub_type, sort_order, is_active
+complimentary_types | id, name, sort_order, is_active
+
+-- SERVICE BALANCE & WALLET (created on Approval)
+service_balance     | id, member_id, sku_id, transaction_item_id, qty_total, qty_used, qty_locked, unit_value, created_at
+deposit_wallets     | id, member_id, balance, created_at
+deposit_transactions| id, wallet_id, member_id, amount, type('credit'|'debit'), ref_id, created_at
+
+-- BUNDLES
+bundles             | id, name, ...
+bundle_items        | id, bundle_id, sku_id, qty
+
+-- JOB ORDERS
+job_orders          | id, job_order_no, member_id, branch_id, status('pending'|'confirmed'|'cancelled'), confirmed_at, confirmed_by, created_at
+job_order_items     | id, job_order_id, service_balance_id, qty_used
+job_order_therapists| id, job_order_id, staff_id(→clinic_staff)
+job_order_item_tasks| id, job_order_id, job_order_item_id, staff_id, task_id(→service_tasks), staff_role('doctor'|'therapist'), task_amount, task_unit, commission_mode
+
+-- OPD
+opd_visits          | id, opd_id, member_id, branch_id, status('active'|'void'), visit_purpose('receipt'|'consult'|'followup'), void_reason, cancelled_at, created_by_username, created_at
+opd_visit_transactions | id, opd_visit_id, transaction_id
+
+===========================================================================
+PERMISSION NOTES
+===========================================================================
+canAccessBackend(perms)  | true if user has ANY backend feature
+Super-admin              | zero rows in user_permissions = all features
+FEATURE_PARENT           | reverse map of FEATURE_CHILDREN; bottom-up cascade in permissions UI
+
+===========================================================================
+RBAC + DASHBOARDS  (rev 4)
+===========================================================================
+roles ── role_dashboards ──> dashboards (key → DashboardRegistry widget)
+users.role_id ──> roles
+user_dashboard_overrides : per-user opt-in subset of role's dashboards
+user_dashboard_layouts   : per-user canvas order (sort_order)
+DashboardCanvasConfigurator: writes overrides+layouts, can also flip users.role_id
+RLS: write ops on roles/dashboards/role_dashboards require admin grant (see migrations).
+
+===========================================================================
+GLOBAL ERROR UX  (rev 4)
+===========================================================================
+AlertProvider mounted in app/layout.tsx.
+All DB ops on save/load failure must call useAlert().handleDbError(error, 'context')
+→ shows OK popup with retry guidance. Never silently fail.
