@@ -112,13 +112,22 @@ function buildProductNav(perms: Set<AnyFeature>): NavSection[] {
 
   if (can(perms, BACKEND_FEATURES.BUNDLE)) {
     sections.push({
-      label: 'Bundle', icon: Boxes, groups: [{
-        label: 'Bundle Type',
-        items: [
-          { label: 'Bundle Management', href: '/backend/bundle' },
-          { label: 'Create Bundle', href: '/backend/bundle/new' },
-        ],
-      }],
+      label: 'Bundle', icon: Boxes, groups: [
+        {
+          label: 'จัดการ Bundle',
+          items: [
+            { label: 'Bundle Management', href: '/backend/bundle' },
+          ],
+        },
+        {
+          label: 'หมวดหมู่',
+          items: [
+            { label: 'Bundle Category', href: '/backend/bundle/categories' },
+            { label: 'Bundle Group', href: '/backend/bundle/groups' },
+            { label: 'Bundle Type', href: '/backend/bundle/types' },
+          ],
+        },
+      ],
     })
   }
 
