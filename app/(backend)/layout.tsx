@@ -48,6 +48,10 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
       items.push({ label: 'รายงานชำระรายวัน', href: '/backend/reports/backoffice/dailypayment' })
     if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE))
       items.push({ label: 'สรุปยอดขายรายวัน', href: '/backend/reports/backoffice/daily' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE))
+      items.push({ label: 'Void Contract', href: '/backend/reports/backoffice/void-contracts' })
+    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE))
+      items.push({ label: 'Convert to Wallet', href: '/backend/reports/backoffice/convert-wallet' })
     if (items.length > 0) groups.push({ label: 'Backoffice Report', items })
   }
 

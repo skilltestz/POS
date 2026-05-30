@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import { useBranch } from '@/lib/branch-context'
-import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck } from 'lucide-react'
+import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen } from 'lucide-react'
 import type { Tables } from '@/types/database'
 import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap } from './pos-types'
 import MemberPickerModal, { MemberAvatar } from './components/MemberPickerModal'
@@ -96,6 +96,7 @@ export default function PosPage() {
   const [showConsultModal, setShowConsultModal] = useState(false)
   const [showPayModal, setShowPayModal] = useState(false)
   const [showSalesAgencyModal, setShowSalesAgencyModal] = useState(false)
+  const [bundleDetailSku, setBundleDetailSku] = useState<SkuRow | null>(null)
 
   // Sales / Agency data
   const [agencies, setAgencies] = useState<Agency[]>([])
@@ -278,6 +279,7 @@ export default function PosPage() {
   }, [])
 
   const handleSkuClick = (sku: SkuRow) => {
+    if (sku.sku_kind === 'bundle') { setBundleDetailSku(sku); return }
     if (sku.price_type === 'open') setPriceModal({ sku, price: String(sku.price), qty: '1' })
     else addToCart(sku)
   }
@@ -674,6 +676,93 @@ export default function PosPage() {
           </div>
         </div>
       </div>
+
+      {bundleDetailSku && (
+        <BundleDetailModal
+          sku={bundleDetailSku}
+          onClose={() => setBundleDetailSku(null)}
+          onAdd={(sku) => { addToCart(sku); setBundleDetailSku(null) }}
+        />
+      )}
     </>
+  )
+}
+
+// ── Bundle Detail Modal ───────────────────────────────────────────────────────
+type BundleItem = { id: string; qty: number; face_value: number; skus: { name: string; internal_id: string; price: number } | null }
+
+function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () => void; onAdd: (sku: SkuRow) => void }) {
+  const [items, setItems] = useState<BundleItem[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    const load = async () => {
+      const sb = createClient()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = await (sb as any)
+        .from('bundle_items')
+        .select('id, qty, face_value, skus(name, internal_id, price)')
+        .eq('bundle_id', sku.id)
+        .order('id')
+      setItems(data ?? [])
+      setLoading(false)
+    }
+    load()
+  }, [sku.id])
+
+  const fmtPrice = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg flex flex-col max-h-[80vh]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+          <div className="flex items-center gap-2">
+            <PackageOpen size={18} className="text-indigo-500" />
+            <div>
+              <p className="font-semibold text-gray-900 text-sm">{sku.name}</p>
+              <p className="text-xs text-gray-400 font-mono mt-0.5">{sku.service_id} · ฿{fmtPrice(sku.price)}</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
+        </div>
+
+        <div className="flex-1 overflow-auto">
+          {loading ? (
+            <div className="p-8 text-center text-sm text-gray-400">กำลังโหลด...</div>
+          ) : items.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-400">Bundle นี้ยังไม่มี SKU — กรุณา configure ก่อน</div>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 sticky top-0">
+                <tr>
+                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase">รหัส</th>
+                  <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase">ชื่อบริการ</th>
+                  <th className="px-4 py-2.5 text-center text-xs font-semibold text-gray-500 uppercase">qty</th>
+                  <th className="px-4 py-2.5 text-right text-xs font-semibold text-gray-500 uppercase">face_value</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50">
+                {items.map(item => (
+                  <tr key={item.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{item.skus?.internal_id ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-gray-900">{item.skus?.name ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-center text-gray-700">{item.qty}</td>
+                    <td className="px-4 py-2.5 text-right text-gray-700 tabular-nums">฿{fmtPrice(item.face_value)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 px-5 py-4 border-t border-gray-100">
+          <button onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">ยกเลิก</button>
+          <button onClick={() => onAdd(sku)} disabled={items.length === 0}
+            className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
+            เพิ่มในตะกร้า
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
