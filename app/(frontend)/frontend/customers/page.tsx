@@ -277,7 +277,13 @@ function EditMemberModal({
     onSaved(updated as Member)
   }
 
-  const iCls = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500'
+  const fieldCls = (field: keyof EditForm) => {
+    const oldVal = (member as Record<string, string | null>)[field] ?? ''
+    const dirty = form[field] !== oldVal
+    return dirty
+      ? 'w-full rounded-lg border border-blue-400 bg-blue-50 px-3 py-2 text-sm text-blue-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500'
+      : 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500'
+  }
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40">
@@ -294,40 +300,40 @@ function EditMemberModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-gray-500 mb-1 block">ชื่อ *</label>
-              <input value={form.first_name} onChange={set('first_name')} className={iCls} placeholder="ชื่อ" />
+              <input value={form.first_name} onChange={set('first_name')} className={fieldCls('first_name')} placeholder="ชื่อ" />
             </div>
             <div>
               <label className="text-xs text-gray-500 mb-1 block">ชื่อกลาง</label>
-              <input value={form.middle_name} onChange={set('middle_name')} className={iCls} placeholder="ชื่อกลาง" />
+              <input value={form.middle_name} onChange={set('middle_name')} className={fieldCls('middle_name')} placeholder="ชื่อกลาง" />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-gray-500 mb-1 block">นามสกุล *</label>
-              <input value={form.last_name} onChange={set('last_name')} className={iCls} placeholder="นามสกุล" />
+              <input value={form.last_name} onChange={set('last_name')} className={fieldCls('last_name')} placeholder="นามสกุล" />
             </div>
             <div>
               <label className="text-xs text-gray-500 mb-1 block">ชื่อเล่น</label>
-              <input value={form.nickname} onChange={set('nickname')} className={iCls} placeholder="ชื่อเล่น" />
+              <input value={form.nickname} onChange={set('nickname')} className={fieldCls('nickname')} placeholder="ชื่อเล่น" />
             </div>
           </div>
           <div>
             <label className="text-xs text-gray-500 mb-1 block">เลขบัตร / พาสปอร์ต</label>
-            <input value={form.id_number} onChange={set('id_number')} className={iCls} placeholder="เลขบัตรประชาชน" />
+            <input value={form.id_number} onChange={set('id_number')} className={fieldCls('id_number')} placeholder="เลขบัตรประชาชน" />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs text-gray-500 mb-1 block">เบอร์โทรหลัก</label>
-              <input value={form.phone} onChange={set('phone')} className={iCls} placeholder="0812345678" />
+              <input value={form.phone} onChange={set('phone')} className={fieldCls('phone')} placeholder="0812345678" />
             </div>
             <div>
               <label className="text-xs text-gray-500 mb-1 block">เบอร์โทรสำรอง</label>
-              <input value={form.phone_alt} onChange={set('phone_alt')} className={iCls} placeholder="0812345678" />
+              <input value={form.phone_alt} onChange={set('phone_alt')} className={fieldCls('phone_alt')} placeholder="0812345678" />
             </div>
           </div>
           <div>
             <label className="text-xs text-gray-500 mb-1 block">Special Remark</label>
-            <textarea value={form.special_remarks} onChange={set('special_remarks')} rows={3} className={`${iCls} resize-none`} placeholder="หมายเหตุพิเศษ..." />
+            <textarea value={form.special_remarks} onChange={set('special_remarks')} rows={3} className={`${fieldCls('special_remarks')} resize-none`} placeholder="หมายเหตุพิเศษ..." />
           </div>
           {error && <p className="text-xs text-red-500">{error}</p>}
         </div>

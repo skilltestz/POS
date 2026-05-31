@@ -456,7 +456,7 @@ export default function NewMemberPage() {
           className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
         >
           <Save size={15} />
-          {saving ? 'กำลังบันทึก...' : 'บันทึก'}
+          {saving ? 'กำลังบันทึก...' : 'บันทึกข้อมูลลูกค้า'}
         </button>
       </div>
 
