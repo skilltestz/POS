@@ -106,6 +106,8 @@ interface RawJobItem {
 
 interface RawTask {
   id: string
+  job_order_item_id: string
+  position: number | null
   task_amount: number
   task_unit: string
   commission_mode: string | null
@@ -351,7 +353,7 @@ export default function BackofficeDoctorDFPage() {
       const { data: tasksRaw, error: e4 } = await supabase
         .from('job_order_item_tasks')
         .select(`
-          id, task_amount, task_unit, commission_mode, job_order_id,
+          id, job_order_item_id, position, task_amount, task_unit, commission_mode, job_order_id,
           clinic_staff(name, code, doctor_groups(id, name, mode, consult_pct, consult_unit, df_pct, df_unit)),
           service_tasks(name),
           job_order_items(qty_used, service_balance(unit_value, skus(name, display_name, service_id, internal_id, category_id, group_id, sku_categories(name), sku_groups(name))))
@@ -384,6 +386,16 @@ export default function BackofficeDoctorDFPage() {
       // Task-based rows (auto-generated doctor DF at confirm time)
       const josWithTasks = new Set((tasksRaw ?? []).map(t => t.job_order_id))
 
+      // Build doctor count + max position per item — for multi-doctor base split
+      const doctorCountPerItemId = new Map<string, number>()
+      const maxPositionPerItemId = new Map<string, number>()
+      for (const r of tasksRaw ?? []) {
+        const key = r.job_order_item_id
+        doctorCountPerItemId.set(key, (doctorCountPerItemId.get(key) ?? 0) + 1)
+        const pos = r.position ?? 1
+        if (pos > (maxPositionPerItemId.get(key) ?? 0)) maxPositionPerItemId.set(key, pos)
+      }
+
       for (const r of tasksRaw ?? []) {
         const jo = joMap.get(r.job_order_id)
         if (!jo) continue
@@ -391,14 +403,29 @@ export default function BackofficeDoctorDFPage() {
         const skuData = r.job_order_items?.service_balance?.skus
         const unitValue = r.job_order_items?.service_balance?.unit_value ?? 0
         const qtyUsed = r.job_order_items?.qty_used ?? 1
-        const baseValue = unitValue > 0 ? unitValue * qtyUsed : r.task_amount
+        const fullBase = unitValue > 0 ? unitValue * qtyUsed : r.task_amount
+
+        // Split base by doctor count — remainder goes to last doctor (highest position)
+        const doctorCount = doctorCountPerItemId.get(r.job_order_item_id) ?? 1
+        const maxPos = maxPositionPerItemId.get(r.job_order_item_id) ?? 1
+        const thisPos = r.position ?? 1
+        let perDoctorBase: number
+        if (doctorCount <= 1) {
+          perDoctorBase = fullBase
+        } else {
+          const floorBase = Math.floor(fullBase / doctorCount * 10000) / 10000
+          const totalFloored = floorBase * (doctorCount - 1)
+          perDoctorBase = thisPos === maxPos
+            ? Math.round((fullBase - totalFloored) * 10000) / 10000
+            : floorBase
+        }
 
         // task_amount = snapshotted DF rate at confirm time
         const dfRateLabel = r.task_unit === 'baht'
           ? `฿${fmt(r.task_amount)}`
           : `${r.task_amount}%`
         const summaryDf = r.task_unit === 'percent'
-          ? Math.round(baseValue * r.task_amount / 100 * 100) / 100
+          ? Math.round(perDoctorBase * r.task_amount / 100 * 100) / 100
           : r.task_amount
 
         // Setting Consult — from doctor group (display label only, not used in sum)
@@ -431,7 +458,7 @@ export default function BackofficeDoctorDFPage() {
           sku_name: skuData?.display_name ?? skuData?.name ?? '—',
           sku_category_name: skuData?.sku_categories?.name ?? null,
           sku_group_name: skuData?.sku_groups?.name ?? null,
-          value: baseValue,
+          value: perDoctorBase,
           qty: r.job_order_items?.qty_used ?? null,
           consult_rate_label: consultRateLabel,
           df_rate_label: dfRateLabel,

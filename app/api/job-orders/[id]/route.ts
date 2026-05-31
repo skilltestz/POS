@@ -203,7 +203,8 @@ export async function PATCH(
   }))
 
   if (commissionRows.length > 0) {
-    await supabase.from('job_order_item_tasks').insert(commissionRows)
+    const { error: taskErr } = await supabase.from('job_order_item_tasks').insert(commissionRows)
+    if (taskErr) return NextResponse.json({ error: 'Task insert failed: ' + taskErr.message }, { status: 500 })
   }
 
   await supabase.from('job_orders').update({
