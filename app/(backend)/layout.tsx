@@ -25,40 +25,6 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
   if (!can(perms, BACKEND_FEATURES.REPORTS)) return []
   const groups: NavGroup[] = []
 
-  if (can(perms, BACKEND_FEATURES.REPORT_GENERAL)) {
-    const items: NavLeaf[] = []
-    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_SALES))
-      items.push({ label: 'รายการขาย (ของฉัน)', href: '/backend/reports/general/sales' })
-    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_DAILY))
-      items.push({ label: 'สรุปยอดขายรายวัน (สาขาฉัน)', href: '/backend/reports/general/daily' })
-    if (items.length > 0) groups.push({ label: 'General Report', items })
-  }
-
-  if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE)) {
-    const items: NavLeaf[] = []
-    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_SUMMARY))
-      items.push({ label: 'สรุปรายสาขา', href: '/backend/reports/backoffice/summary' })
-    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_SERVICES))
-      items.push({ label: 'ยอดขายรายบริการ', href: '/backend/reports/backoffice/services' })
-    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_STAFFCOMMISSION))
-      items.push({ label: 'ค่ามือ Staff', href: '/backend/reports/backoffice/staffcommission' })
-    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_DOCTORDF))
-      items.push({ label: 'DF แพทย์', href: '/backend/reports/backoffice/doctordf' })
-    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE_DAILYPAYMENT))
-      items.push({ label: 'รายงานชำระรายวัน', href: '/backend/reports/backoffice/dailypayment' })
-    if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE))
-      items.push({ label: 'สรุปยอดขายรายวัน', href: '/backend/reports/backoffice/daily' })
-    if (items.length > 0) groups.push({ label: 'Backoffice Report', items })
-  }
-
-  if (can(perms, BACKEND_FEATURES.REPORT_ACCOUNTING)) {
-    const items: NavLeaf[] = []
-    if (can(perms, BACKEND_FEATURES.REPORT_ACCOUNTING_PAYMENTS))
-      items.push({ label: 'สรุปยอดชำระ', href: '/backend/reports/accounting/payments' })
-    if (can(perms, BACKEND_FEATURES.REPORT_ACCOUNTING_DEPOSIT_LINEAGE))
-      items.push({ label: 'สืบหาที่มาเงินมัดจำ', href: '/backend/reports/accounting/deposit-lineage' })
-    if (items.length > 0) groups.push({ label: 'Accounting Report', items })
-  }
 
   if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL)) {
     const items: NavLeaf[] = []
