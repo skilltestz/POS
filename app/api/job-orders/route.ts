@@ -37,6 +37,9 @@ export async function GET(request: NextRequest) {
       ),
       job_order_therapists(
         therapist_id
+      ),
+      job_order_doctors(
+        staff_id
       )
     `)
     .eq('status', status)
@@ -56,8 +59,9 @@ export async function POST(request: NextRequest) {
   if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await request.json()
-  const { member_id, branch_id, doctor_id, therapist_ids, items, notes } = body
+  const { member_id, branch_id, doctor_ids, therapist_ids, items, notes } = body
   // items: Array<{ service_balance_id: string, qty: number }>
+  // doctor_ids: string[] (multi-doctor)
 
   if (!member_id || !branch_id || !items || items.length === 0) {
     return NextResponse.json({ error: 'member_id, branch_id, items required' }, { status: 400 })
@@ -96,6 +100,9 @@ export async function POST(request: NextRequest) {
   const lastNum = last && last.length > 0 ? parseInt(last[0].job_order_no.replace(key, '')) || 0 : 0
   const jobOrderNo = `${key}${String(lastNum + 1).padStart(5, '0')}`
 
+  const doctorIdsList = (doctor_ids as string[] | undefined) ?? []
+  const primaryDoctorId = doctorIdsList[0] ?? null
+
   // Create job order
   const { data: jo, error: joErr } = await supabase
     .from('job_orders')
@@ -103,7 +110,7 @@ export async function POST(request: NextRequest) {
       job_order_no: jobOrderNo,
       member_id,
       branch_id,
-      doctor_id: doctor_id ?? null,
+      doctor_id: primaryDoctorId,
       notes: notes ?? null,
       status: 'pending',
     })
@@ -127,6 +134,13 @@ export async function POST(request: NextRequest) {
         .update({ qty_locked: sb.qty_locked + item.qty })
         .eq('id', item.service_balance_id)
     }
+  }
+
+  // Insert doctors (multi-doctor junction)
+  if (doctorIdsList.length > 0) {
+    await supabase.from('job_order_doctors').insert(
+      doctorIdsList.map(sid => ({ job_order_id: joId, staff_id: sid }))
+    )
   }
 
   // Insert therapists

@@ -169,7 +169,7 @@ function MemberActionModal({
               icon={<ClipboardList size={18} className="text-amber-400" />}
               label="Job Order"
               colorHover="hover:bg-amber-50 hover:border-amber-200 hover:text-amber-700"
-              onClick={() => router.push(`/frontend/job-orders?member=${member.id}`)}
+              onClick={() => router.push(`/frontend/job-orders?member_id=${member.id}`)}
             />
             {canEdit && (
               <ActionButton

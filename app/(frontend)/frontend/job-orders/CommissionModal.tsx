@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { X, CheckCircle2, ChevronRight, Lock } from 'lucide-react'
+import { X, CheckCircle2, ChevronRight, Lock, UserPlus } from 'lucide-react'
 import { createClient } from '@/lib/supabase-browser'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -14,7 +14,10 @@ export type CommissionEntry = {
   task_amount: number
   task_unit: string
   commission_mode: 'equal' | 'per_person' | null
+  position: number
 }
+
+type ClinicStaff = { id: string; name: string; role: string }
 
 type TaskOption = {
   id: string
@@ -35,7 +38,7 @@ type JOItem = {
 }
 
 type ItemState = {
-  item_therapist_ids: string[]
+  item_therapist_ids: string[]       // ordered — index+1 = position
   therapist_mode: 'equal' | 'per_person'
   equal_task_id: string | null
   per_person_tasks: Record<string, string | null>
@@ -45,7 +48,6 @@ type ItemState = {
 
 function fmt(n: number) { return n.toLocaleString('th-TH', { minimumFractionDigits: 0 }) }
 
-// Single therapist → always per_person (auto-lock). 2+ → use chosen mode.
 function effectiveMode(s: ItemState): 'equal' | 'per_person' {
   return s.item_therapist_ids.length <= 1 ? 'per_person' : s.therapist_mode
 }
@@ -102,11 +104,12 @@ function TaskPicker({ tasks, value, onChange, splitBy }: {
 // ─── CommissionModal ──────────────────────────────────────────────────────────
 
 export default function CommissionModal({
-  joNo, items, therapistIds, staffMap, onConfirm, onClose,
+  joNo, items, therapistIds, allTherapists, staffMap, onConfirm, onClose,
 }: {
   joNo: string
   items: JOItem[]
   therapistIds: string[]
+  allTherapists: ClinicStaff[]
   staffMap: Record<string, string>
   onConfirm: (commissions: CommissionEntry[]) => void
   onClose: () => void
@@ -129,12 +132,16 @@ export default function CommissionModal({
           per_person_tasks: pp,
         }
       }
-      setStates(initStates)
 
       const skuIds = [...new Set(
         items.map(i => i.service_balance?.sku_id).filter(Boolean) as string[]
       )]
-      if (skuIds.length === 0) { setLoading(false); return }
+
+      if (skuIds.length === 0) {
+        setStates(initStates)
+        setLoading(false)
+        return
+      }
 
       const supabase = createClient()
       const { data: links } = await supabase
@@ -143,27 +150,45 @@ export default function CommissionModal({
         .in('sku_id', skuIds)
 
       const taskIds = [...new Set((links ?? []).map(r => r.task_id))]
-      if (taskIds.length === 0) { setLoading(false); return }
-
-      const { data: tasks } = await supabase
-        .from('service_tasks')
-        .select('id, name, amount, unit, service_task_groups(name)')
-        .in('id', taskIds)
-        .eq('is_active', true)
-
-      const taskById = new Map((tasks ?? []).map(t => [t.id, t]))
       const map: Record<string, TaskOption[]> = {}
-      for (const link of links ?? []) {
-        const t = taskById.get(link.task_id)
-        if (!t) continue
-        if (!map[link.sku_id]) map[link.sku_id] = []
-        const grp = t.service_task_groups as { name: string } | null
-        map[link.sku_id].push({
-          id: t.id, name: t.name, amount: Number(t.amount), unit: t.unit,
-          group_name: grp?.name ?? null,
-        })
+
+      if (taskIds.length > 0) {
+        const { data: tasks } = await supabase
+          .from('service_tasks')
+          .select('id, name, amount, unit, service_task_groups(name)')
+          .in('id', taskIds)
+          .eq('is_active', true)
+
+        const taskById = new Map((tasks ?? []).map(t => [t.id, t]))
+        for (const link of links ?? []) {
+          const t = taskById.get(link.task_id)
+          if (!t) continue
+          if (!map[link.sku_id]) map[link.sku_id] = []
+          const grp = t.service_task_groups as { name: string } | null
+          map[link.sku_id].push({
+            id: t.id, name: t.name, amount: Number(t.amount), unit: t.unit,
+            group_name: grp?.name ?? null,
+          })
+        }
       }
+
+      // Default task = first in list (not null)
+      for (const item of items) {
+        const skuId = item.service_balance?.sku_id ?? ''
+        const firstTaskId = (map[skuId] ?? [])[0]?.id ?? null
+        if (firstTaskId) {
+          const pp: Record<string, string | null> = {}
+          for (const tid of therapistIds) pp[tid] = firstTaskId
+          initStates[item.id] = {
+            ...initStates[item.id],
+            equal_task_id: firstTaskId,
+            per_person_tasks: pp,
+          }
+        }
+      }
+
       setSkuTasks(map)
+      setStates(initStates)
       setLoading(false)
     }
     init()
@@ -172,20 +197,30 @@ export default function CommissionModal({
   const patch = (itemId: string, p: Partial<ItemState>) =>
     setStates(prev => ({ ...prev, [itemId]: { ...prev[itemId], ...p } }))
 
-  // Toggle a therapist in/out of this item. Preserves existing task picks.
-  // Auto-adjusts mode: 1 therapist → per_person lock, 2+ → keep current mode.
-  const toggleItemTherapist = (itemId: string, tid: string) => {
+  const removeItemTherapist = (itemId: string, tid: string) => {
     const s = states[itemId]
     if (!s) return
-    const next = s.item_therapist_ids.includes(tid)
-      ? s.item_therapist_ids.filter(x => x !== tid)
-      : [...s.item_therapist_ids, tid]
-
+    const next = s.item_therapist_ids.filter(x => x !== tid)
     const pp: Record<string, string | null> = {}
     next.forEach(t => { pp[t] = s.per_person_tasks[t] ?? null })
+    patch(itemId, {
+      item_therapist_ids: next,
+      per_person_tasks: pp,
+      therapist_mode: next.length <= 1 ? 'per_person' : s.therapist_mode,
+    })
+  }
 
-    const newMode: 'equal' | 'per_person' = next.length <= 1 ? 'per_person' : s.therapist_mode
-    patch(itemId, { item_therapist_ids: next, per_person_tasks: pp, therapist_mode: newMode })
+  const addItemTherapist = (itemId: string, tid: string) => {
+    const s = states[itemId]
+    if (!s || s.item_therapist_ids.includes(tid)) return
+    const skuId = items.find(i => i.id === itemId)?.service_balance?.sku_id ?? ''
+    const defaultTask = (skuTasks[skuId] ?? [])[0]?.id ?? null
+    const next = [...s.item_therapist_ids, tid]
+    patch(itemId, {
+      item_therapist_ids: next,
+      per_person_tasks: { ...s.per_person_tasks, [tid]: defaultTask },
+      therapist_mode: next.length <= 1 ? 'per_person' : s.therapist_mode,
+    })
   }
 
   const buildCommissions = (): CommissionEntry[] => {
@@ -195,28 +230,29 @@ export default function CommissionModal({
       if (!s) continue
       const tasks = skuTasks[item.service_balance?.sku_id ?? ''] ?? []
       const mode = effectiveMode(s)
-      const itemTherapists = s.item_therapist_ids
 
       if (mode === 'equal') {
         const t = tasks.find(x => x.id === s.equal_task_id)
-        const perAmt = (t && itemTherapists.length > 0) ? t.amount / itemTherapists.length : 0
-        for (const tid of itemTherapists) {
+        const perAmt = (t && s.item_therapist_ids.length > 0) ? t.amount / s.item_therapist_ids.length : 0
+        s.item_therapist_ids.forEach((tid, idx) => {
           out.push({
             item_id: item.id, staff_id: tid, staff_role: 'therapist',
             task_id: s.equal_task_id, task_amount: perAmt,
             task_unit: t?.unit ?? 'baht', commission_mode: 'equal',
+            position: idx + 1,
           })
-        }
+        })
       } else {
-        for (const tid of itemTherapists) {
+        s.item_therapist_ids.forEach((tid, idx) => {
           const taskId = s.per_person_tasks[tid] ?? null
           const t = tasks.find(x => x.id === taskId)
           out.push({
             item_id: item.id, staff_id: tid, staff_role: 'therapist',
             task_id: taskId, task_amount: t?.amount ?? 0,
             task_unit: t?.unit ?? 'baht', commission_mode: 'per_person',
+            position: idx + 1,
           })
-        }
+        })
       }
     }
     return out
@@ -227,6 +263,9 @@ export default function CommissionModal({
   const tasks = skuTasks[item?.service_balance?.sku_id ?? ''] ?? []
   const mode = s ? effectiveMode(s) : 'equal'
   const isAutoLocked = s ? s.item_therapist_ids.length <= 1 : false
+  const addableTherapists = s
+    ? allTherapists.filter(t => t.role === 'therapist' && !s.item_therapist_ids.includes(t.id))
+    : []
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
@@ -275,88 +314,101 @@ export default function CommissionModal({
               </div>
 
               {/* Therapists */}
-              {therapistIds.length > 0 && (
-                <section>
-                  <p className="text-xs font-bold text-emerald-600 mb-2 uppercase tracking-wide">
-                    💆 ผู้ช่วยแพทย์ — รับผิดชอบรายการนี้
-                  </p>
+              <section>
+                <p className="text-xs font-bold text-emerald-600 mb-2 uppercase tracking-wide">
+                  💆 ผู้ช่วยแพทย์ — รับผิดชอบรายการนี้
+                </p>
 
-                  {/* Per-item therapist checklist */}
-                  <div className="mb-3 p-3 bg-emerald-50 rounded-xl border border-emerald-100 space-y-2">
-                    {therapistIds.map(tid => {
-                      const checked = s.item_therapist_ids.includes(tid)
-                      return (
-                        <button
-                          key={tid}
-                          type="button"
-                          onClick={() => toggleItemTherapist(item.id, tid)}
-                          className="flex items-center gap-2.5 w-full text-left"
-                        >
-                          <div className={`w-4 h-4 rounded border-2 flex-shrink-0 flex items-center justify-center transition-colors ${checked ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-gray-300 bg-white'}`}>
-                            {checked && <span className="text-[10px] font-bold leading-none">✓</span>}
-                          </div>
-                          <span className="text-sm text-gray-800">{staffMap[tid] ?? tid}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-
+                {/* Assigned rows */}
+                <div className="mb-2 space-y-1.5">
                   {s.item_therapist_ids.length === 0 ? (
-                    <p className="text-xs text-gray-400 italic py-1">ไม่มีผู้ช่วยแพทย์รับผิดชอบรายการนี้</p>
+                    <p className="text-xs text-gray-400 italic px-1 py-1">ยังไม่มีผู้ช่วยแพทย์</p>
                   ) : (
-                    <>
-                      {/* Auto-lock banner (1 therapist) or mode toggle (2+) */}
-                      {isAutoLocked ? (
-                        <div className="flex items-center gap-2 mb-3 px-3 py-2.5 bg-amber-50 rounded-xl border border-amber-100">
-                          <Lock size={13} className="text-amber-500 flex-shrink-0" />
-                          <span className="text-xs text-amber-700 font-semibold">
-                            Auto-Lock: รายคน (ตามอัตรา) — ผู้ช่วยแพทย์ 1 คน
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex gap-4 mb-3 p-3 bg-gray-50 rounded-xl border border-gray-100">
-                          {([['equal', 'แบ่งหารเท่ากัน'], ['per_person', 'รายคน (ตามอัตรา)']] as const).map(([v, lbl]) => (
-                            <label key={v} className="flex items-center gap-1.5 cursor-pointer">
-                              <input type="radio" checked={s.therapist_mode === v}
-                                onChange={() => patch(item.id, { therapist_mode: v })} className="accent-violet-600" />
-                              <span className="text-sm text-gray-700">{lbl}</span>
-                            </label>
-                          ))}
-                        </div>
-                      )}
-
-                      {mode === 'equal' ? (
-                        <div>
-                          <p className="text-xs text-gray-400 mb-2">
-                            Task เดียวหาร <span className="font-semibold text-gray-600">{s.item_therapist_ids.length} คน</span> เท่าๆ กัน
-                          </p>
-                          <TaskPicker tasks={tasks} value={s.equal_task_id}
-                            onChange={v => patch(item.id, { equal_task_id: v })}
-                            splitBy={s.item_therapist_ids.length} />
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {s.item_therapist_ids.map(tid => (
-                            <div key={tid} className="border border-gray-100 rounded-xl p-3 bg-gray-50/50">
-                              <p className="text-xs font-semibold text-gray-700 mb-2">
-                                👤 {staffMap[tid] ?? tid}
-                              </p>
-                              <TaskPicker tasks={tasks} value={s.per_person_tasks[tid] ?? null}
-                                onChange={v => patch(item.id, {
-                                  per_person_tasks: { ...s.per_person_tasks, [tid]: v },
-                                })} />
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </>
+                    s.item_therapist_ids.map((tid, idx) => (
+                      <div key={tid} className="flex items-center gap-2 px-3 py-2 bg-emerald-50 rounded-xl border border-emerald-100">
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded px-1.5 py-0.5 flex-shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <span className="text-sm text-gray-800 flex-1">{staffMap[tid] ?? tid}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeItemTherapist(item.id, tid)}
+                          className="p-1 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors flex-shrink-0"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ))
                   )}
-                </section>
-              )}
+                </div>
 
-              {therapistIds.length === 0 && (
-                <p className="text-sm text-gray-400 text-center py-4">ไม่มีผู้ช่วยแพทย์ในรายการนี้</p>
-              )}
+                {/* Add therapist */}
+                {addableTherapists.length > 0 && (
+                  <div className="flex items-center gap-2 mb-3">
+                    <UserPlus size={13} className="text-gray-400 flex-shrink-0" />
+                    <select
+                      className="flex-1 text-sm rounded-lg border border-gray-200 px-2 py-1.5 text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                      defaultValue=""
+                      onChange={e => {
+                        if (e.target.value) { addItemTherapist(item.id, e.target.value); e.target.value = '' }
+                      }}
+                    >
+                      <option value="" disabled>+ เพิ่มผู้ช่วยแพทย์</option>
+                      {addableTherapists.map(t => (
+                        <option key={t.id} value={t.id}>{t.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {s.item_therapist_ids.length > 0 && (
+                  <>
+                    {isAutoLocked ? (
+                      <div className="flex items-center gap-2 mb-3 px-3 py-2.5 bg-amber-50 rounded-xl border border-amber-100">
+                        <Lock size={13} className="text-amber-500 flex-shrink-0" />
+                        <span className="text-xs text-amber-700 font-semibold">
+                          Auto-Lock: รายคน (ตามอัตรา) — ผู้ช่วยแพทย์ 1 คน
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex gap-4 mb-3 p-3 bg-gray-50 rounded-xl border border-gray-100">
+                        {([['equal', 'แบ่งหารเท่ากัน'], ['per_person', 'รายคน (ตามอัตรา)']] as const).map(([v, lbl]) => (
+                          <label key={v} className="flex items-center gap-1.5 cursor-pointer">
+                            <input type="radio" checked={s.therapist_mode === v}
+                              onChange={() => patch(item.id, { therapist_mode: v })} className="accent-violet-600" />
+                            <span className="text-sm text-gray-700">{lbl}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
+                    {mode === 'equal' ? (
+                      <div>
+                        <p className="text-xs text-gray-400 mb-2">
+                          Task เดียวหาร <span className="font-semibold text-gray-600">{s.item_therapist_ids.length} คน</span> เท่าๆ กัน
+                        </p>
+                        <TaskPicker tasks={tasks} value={s.equal_task_id}
+                          onChange={v => patch(item.id, { equal_task_id: v })}
+                          splitBy={s.item_therapist_ids.length} />
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {s.item_therapist_ids.map((tid, idx) => (
+                          <div key={tid} className="border border-gray-100 rounded-xl p-3 bg-gray-50/50">
+                            <p className="text-xs font-semibold text-gray-700 mb-2">
+                              #{idx + 1} 👤 {staffMap[tid] ?? tid}
+                            </p>
+                            <TaskPicker tasks={tasks} value={s.per_person_tasks[tid] ?? null}
+                              onChange={v => patch(item.id, {
+                                per_person_tasks: { ...s.per_person_tasks, [tid]: v },
+                              })} />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
             </>
           ) : null}
         </div>

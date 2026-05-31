@@ -20,8 +20,33 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [profile, setProfile] = useState<{ full_name: string; username: string } | null>(null)
   const [perms, setPerms] = useState<Set<AnyFeature> | null>(null)
+  const [pendingJoCount, setPendingJoCount] = useState(0)
   const router = useRouter()
   const pathname = usePathname()
+
+  const refreshPendingJoCount = () => {
+    fetch('/api/job-orders?status=pending')
+      .then(r => r.ok ? r.json() : { orders: [] })
+      .then(({ orders }) => {
+        const now = Date.now()
+        const active = (orders as { created_at: string }[]).filter(
+          o => now - new Date(o.created_at).getTime() <= 24 * 60 * 60 * 1000
+        )
+        setPendingJoCount(active.length)
+      })
+      .catch(() => {/* ignore */})
+  }
+
+  useEffect(() => {
+    refreshPendingJoCount()
+    const interval = setInterval(refreshPendingJoCount, 60_000)
+    return () => clearInterval(interval)
+  }, []) // eslint-disable-line
+
+  useEffect(() => {
+    // Refresh count whenever navigating away from job-orders (confirm/cancel may have changed it)
+    if (!pathname.startsWith('/frontend/job-orders')) refreshPendingJoCount()
+  }, [pathname]) // eslint-disable-line
 
   useEffect(() => {
     let cancelled = false
@@ -119,7 +144,12 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
               className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors"
             >
               <Icon size={18} />
-              <span className="text-sm font-medium">{label}</span>
+              <span className="text-sm font-medium flex-1">{label}</span>
+              {href === '/frontend/job-orders' && pendingJoCount > 0 && (
+                <span className="bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 leading-none">
+                  {pendingJoCount}
+                </span>
+              )}
             </Link>
           ))}
         </nav>

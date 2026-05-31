@@ -20,6 +20,7 @@ type CommissionEntry = {
   task_amount: number
   task_unit: string
   commission_mode: 'equal' | 'per_person' | null
+  position?: number
 }
 
 type DoctorGroup = {
@@ -55,7 +56,7 @@ export async function PATCH(
 
   const supabase = await createServerClient()
 
-  // Fetch JO with items (including SKU category for auto-DF) and therapists
+  // Fetch JO with items (including SKU category for auto-DF), therapists, and doctors
   const { data: jo, error: joErr } = await supabase
     .from('job_orders')
     .select(`
@@ -64,7 +65,8 @@ export async function PATCH(
         id, service_balance_id, qty_used,
         service_balance(unit_value, sku_id, skus(category_id))
       ),
-      job_order_therapists(therapist_id)
+      job_order_therapists(therapist_id),
+      job_order_doctors(staff_id)
     `)
     .eq('id', id)
     .single()
@@ -86,6 +88,7 @@ export async function PATCH(
     id: string; status: string; doctor_id: string | null; member_id: string
     job_order_items: JOItem[]
     job_order_therapists: { therapist_id: string }[]
+    job_order_doctors: { staff_id: string }[]
   }
   const joData = jo as unknown as JOData
 
@@ -126,20 +129,24 @@ export async function PATCH(
     }).eq('id', item.service_balance_id)
   }
 
-  // Build doctor auto-DF entries (snapshot rates at confirm time)
+  // Build doctor auto-DF entries (snapshot rates at confirm time, multi-doctor)
   const doctorEntries: CommissionEntry[] = []
-  if (joData.doctor_id) {
+  // Prefer job_order_doctors junction; fall back to legacy doctor_id for old JOs
+  const doctorStaffIds = joData.job_order_doctors?.length > 0
+    ? joData.job_order_doctors.map(d => d.staff_id)
+    : joData.doctor_id ? [joData.doctor_id] : []
+
+  for (const [doctorPosition, doctorStaffId] of doctorStaffIds.entries()) {
     const { data: doctorRaw } = await supabase
       .from('clinic_staff')
       .select('doctor_group_id, doctor_groups(id, mode, df_pct, df_unit, consult_pct, consult_unit)')
-      .eq('id', joData.doctor_id)
+      .eq('id', doctorStaffId)
       .single()
 
     const group = doctorRaw
       ? (doctorRaw.doctor_groups as unknown as DoctorGroup | null)
       : null
 
-    // Fetch per-category DF rates if group uses by_category mode
     const catRateMap = new Map<string, CategoryRate>()
     if (group?.mode === 'by_category') {
       const { data: catRates } = await supabase
@@ -153,10 +160,8 @@ export async function PATCH(
 
     for (const item of joData.job_order_items) {
       const categoryId = item.service_balance?.skus?.category_id ?? null
-
       let dfAmount = 0
       let dfUnit = 'baht'
-
       if (group) {
         if (group.mode === 'by_category' && categoryId) {
           const rate = catRateMap.get(categoryId)
@@ -167,16 +172,15 @@ export async function PATCH(
           dfUnit   = group.df_unit
         }
       }
-      // group = null (no doctor_group_id) → dfAmount stays 0
-
       doctorEntries.push({
         item_id: item.id,
-        staff_id: joData.doctor_id!,
+        staff_id: doctorStaffId,
         staff_role: 'doctor',
         task_id: null,
         task_amount: dfAmount,
         task_unit: dfUnit,
         commission_mode: null,
+        position: doctorPosition + 1,
       })
     }
   }
@@ -195,6 +199,7 @@ export async function PATCH(
     task_amount: c.task_amount ?? 0,
     task_unit: c.task_unit ?? 'baht',
     commission_mode: c.commission_mode ?? null,
+    position: c.position ?? null,
   }))
 
   if (commissionRows.length > 0) {

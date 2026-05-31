@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
 import { Search, X, Plus, Minus, UserCheck, Users, ClipboardList, Clock, XCircle, ChevronRight, AlertTriangle } from 'lucide-react'
 import CommissionModal, { type CommissionEntry } from './CommissionModal'
@@ -39,6 +40,7 @@ type JobOrder = {
   branches: { name: string; code: string } | null
   job_order_items: JobOrderItem[]
   job_order_therapists: { therapist_id: string }[]
+  job_order_doctors: { staff_id: string }[]
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -223,7 +225,7 @@ function JOCard({ jo, staffMap, expired, onClick }: {
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
-export default function JobOrdersPage() {
+function JobOrdersPageInner() {
   const { selectedBranchId, selectedBranch } = useBranch()
   const [mainTab, setMainTab] = useState<'new' | 'pending'>('new')
 
@@ -235,7 +237,7 @@ export default function JobOrdersPage() {
   const [selectedItems, setSelectedItems] = useState<Record<string, number>>({})
   const [doctors, setDoctors] = useState<ClinicStaff[]>([])
   const [therapists, setTherapists] = useState<ClinicStaff[]>([])
-  const [selectedDoctor, setSelectedDoctor] = useState<string | null>(null)
+  const [selectedDoctors, setSelectedDoctors] = useState<string[]>([])
   const [selectedTherapists, setSelectedTherapists] = useState<string[]>([])
   const [staffTab, setStaffTab] = useState<'doctor' | 'therapist'>('doctor')
   const [notes, setNotes] = useState('')
@@ -255,6 +257,8 @@ export default function JobOrdersPage() {
   const [acting, setActing] = useState(false)
 
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const searchParams = useSearchParams()
+  const autoMemberIdRef = useRef(searchParams.get('member_id'))
   const supabase = createClient()
 
   // Load clinic staff
@@ -269,6 +273,19 @@ export default function JobOrdersPage() {
         setStaffMap(map)
       })
   }, []) // eslint-disable-line
+
+  // Auto-load member from URL param (once)
+  useEffect(() => {
+    const id = autoMemberIdRef.current
+    if (!id) return
+    supabase
+      .from('members')
+      .select('id,first_name,last_name,nickname,member_code,phone')
+      .eq('id', id)
+      .single()
+      .then(({ data }) => { if (data) pickMember(data as Member) })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Member search with debounce
   useEffect(() => {
@@ -340,6 +357,10 @@ export default function JobOrdersPage() {
     })
   }
 
+  const toggleDoctor = (id: string) => {
+    setSelectedDoctors(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
+  }
+
   const toggleTherapist = (id: string) => {
     setSelectedTherapists(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])
   }
@@ -352,13 +373,13 @@ export default function JobOrdersPage() {
     const res = await fetch('/api/job-orders', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ member_id: selectedMember.id, branch_id: selectedBranchId, doctor_id: selectedDoctor, therapist_ids: selectedTherapists, items, notes: notes.trim() || null }),
+      body: JSON.stringify({ member_id: selectedMember.id, branch_id: selectedBranchId, doctor_ids: selectedDoctors, therapist_ids: selectedTherapists, items, notes: notes.trim() || null }),
     })
     const data = await res.json()
     setCreating(false)
     if (!res.ok) { setCreateError(data.error ?? 'เกิดข้อผิดพลาด'); return }
     clearMember()
-    setSelectedDoctor(null)
+    setSelectedDoctors([])
     setSelectedTherapists([])
     setNotes('')
     setMainTab('pending')
@@ -504,6 +525,9 @@ export default function JobOrdersPage() {
                   <button key={k} onClick={() => setStaffTab(k)}
                     className={`flex items-center gap-1 px-4 py-2 text-xs font-semibold border-b-2 transition-colors ${staffTab === k ? 'border-violet-500 text-violet-600' : 'border-transparent text-gray-400 hover:text-gray-600'}`}>
                     {icon}{lbl}
+                    {k === 'doctor' && selectedDoctors.length > 0 && (
+                      <span className="ml-1 bg-violet-600 text-white text-xs rounded-full w-4 h-4 flex items-center justify-center leading-none">{selectedDoctors.length}</span>
+                    )}
                     {k === 'therapist' && selectedTherapists.length > 0 && (
                       <span className="ml-1 bg-violet-600 text-white text-xs rounded-full w-4 h-4 flex items-center justify-center leading-none">{selectedTherapists.length}</span>
                     )}
@@ -512,22 +536,21 @@ export default function JobOrdersPage() {
               </div>
               {staffTab === 'doctor' && (
                 <div className="space-y-1">
-                  <button onClick={() => setSelectedDoctor(null)}
-                    className={`w-full text-left flex items-center gap-3 px-3 py-2 rounded-lg border text-sm transition-colors ${!selectedDoctor ? 'border-gray-200 bg-gray-50 text-gray-400' : 'border-gray-100 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className={`w-4 h-4 rounded-full border-2 flex-shrink-0 flex items-center justify-center ${!selectedDoctor ? 'border-violet-600 bg-violet-600' : 'border-gray-300'}`}>
-                      {!selectedDoctor && <div className="w-1.5 h-1.5 bg-white rounded-full" />}
-                    </div>
-                    ไม่ระบุแพทย์
-                  </button>
-                  {doctors.map(d => (
-                    <button key={d.id} onClick={() => setSelectedDoctor(d.id === selectedDoctor ? null : d.id)}
-                      className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors ${selectedDoctor === d.id ? 'border-violet-300 bg-violet-50' : 'border-gray-100 hover:border-gray-200'}`}>
-                      <div className={`w-4 h-4 rounded-full border-2 flex-shrink-0 flex items-center justify-center ${selectedDoctor === d.id ? 'border-violet-600 bg-violet-600' : 'border-gray-300'}`}>
-                        {selectedDoctor === d.id && <div className="w-1.5 h-1.5 bg-white rounded-full" />}
-                      </div>
-                      <span className="text-sm text-gray-900">{d.name}</span>
-                    </button>
-                  ))}
+                  {doctors.map(d => {
+                    const isSel = selectedDoctors.includes(d.id)
+                    return (
+                      <button key={d.id} onClick={() => toggleDoctor(d.id)}
+                        className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-colors ${isSel ? 'border-violet-300 bg-violet-50' : 'border-gray-100 hover:border-gray-200'}`}>
+                        <div className={`w-4 h-4 rounded border-2 flex-shrink-0 flex items-center justify-center ${isSel ? 'border-violet-600 bg-violet-600 text-white' : 'border-gray-300'}`}>
+                          {isSel && <span className="text-xs font-bold leading-none">✓</span>}
+                        </div>
+                        <span className="text-sm text-gray-900">{d.name}</span>
+                      </button>
+                    )
+                  })}
+                  {selectedDoctors.length > 0 && (
+                    <button onClick={() => setSelectedDoctors([])} className="text-xs text-gray-400 hover:text-gray-600 px-1 pt-1">ล้างแพทย์</button>
+                  )}
                 </div>
               )}
               {staffTab === 'therapist' && (
@@ -608,6 +631,7 @@ export default function JobOrdersPage() {
           joNo={detailJO.job_order_no}
           items={detailJO.job_order_items}
           therapistIds={detailJO.job_order_therapists.map(t => t.therapist_id)}
+          allTherapists={therapists}
           staffMap={staffMap}
           onConfirm={handleConfirm}
           onClose={() => setConfirmOpen(false)}
@@ -651,10 +675,23 @@ export default function JobOrdersPage() {
               </div>
 
               {/* Assigned staff */}
-              {detailJO.doctor_id && (
+              {(detailJO.job_order_doctors?.length > 0 || detailJO.doctor_id) && (
                 <div>
                   <p className="text-xs font-semibold text-gray-400 mb-1">แพทย์</p>
-                  <p className="text-sm text-gray-900">{staffMap[detailJO.doctor_id] ?? '—'}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {detailJO.job_order_doctors?.length > 0
+                      ? detailJO.job_order_doctors.map(d => (
+                          <span key={d.staff_id} className="bg-violet-100 text-violet-800 text-xs px-2.5 py-1 rounded-full">
+                            {staffMap[d.staff_id] ?? d.staff_id}
+                          </span>
+                        ))
+                      : detailJO.doctor_id && (
+                          <span className="bg-violet-100 text-violet-800 text-xs px-2.5 py-1 rounded-full">
+                            {staffMap[detailJO.doctor_id] ?? '—'}
+                          </span>
+                        )
+                    }
+                  </div>
                 </div>
               )}
               {detailJO.job_order_therapists.length > 0 && (
@@ -704,5 +741,13 @@ export default function JobOrdersPage() {
         </div>
       )}
     </div>
+  )
+}
+
+export default function JobOrdersPage() {
+  return (
+    <Suspense>
+      <JobOrdersPageInner />
+    </Suspense>
   )
 }
