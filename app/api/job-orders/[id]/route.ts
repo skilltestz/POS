@@ -172,13 +172,15 @@ export async function PATCH(
           dfUnit   = group.df_unit
         }
       }
+      // Normalize unit: doctor_groups uses 'pct'/'baht'; constraint allows 'percent'/'baht'
+      const normalizedUnit = dfUnit === 'pct' ? 'percent' : dfUnit
       doctorEntries.push({
         item_id: item.id,
         staff_id: doctorStaffId,
         staff_role: 'doctor',
         task_id: null,
         task_amount: dfAmount,
-        task_unit: dfUnit,
+        task_unit: normalizedUnit,
         commission_mode: null,
         position: doctorPosition + 1,
       })

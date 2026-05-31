@@ -25,3 +25,62 @@ export function fmtDate(s: string | null) {
 export function toISO(date: string, endOfDay = false) {
   return `${date}T${endOfDay ? '23:59:59' : '00:00:00'}+07:00`
 }
+
+export const CASH_TYPES = new Set(['cash', 'credit', 'transfer'])
+
+export interface SellerValue {
+  staff_id: string
+  staff_name: string
+  value: number
+}
+
+interface RawItemStaff {
+  staff_id: string
+  staff_name: string
+  role: string
+  share_pct: number
+}
+
+interface RawItemForCalc {
+  subtotal: number
+  transaction_item_staff: RawItemStaff[]
+}
+
+interface RawPaymentForCalc {
+  channel_type: string
+  is_complimentary: boolean | null
+  amount: number
+}
+
+interface RawTxnForCalc {
+  subtotal: number
+  total: number
+  transaction_items: RawItemForCalc[]
+  transaction_payments: RawPaymentForCalc[]
+}
+
+// Computes per-seller cash-weighted value after bill discount.
+// billRatio spreads discount; cashRatio strips wallet/complimentary.
+export function computeSellerValues(tx: RawTxnForCalc): Record<string, SellerValue> {
+  const allPaid = tx.transaction_payments.reduce((s, p) => s + Number(p.amount), 0)
+  const cashPaid = tx.transaction_payments
+    .filter(p => CASH_TYPES.has(p.channel_type) && !p.is_complimentary)
+    .reduce((s, p) => s + Number(p.amount), 0)
+
+  if (allPaid === 0 || cashPaid === 0) return {}
+
+  const cashRatio = cashPaid / allPaid
+  const billRatio = Number(tx.subtotal) > 0 ? Number(tx.total) / Number(tx.subtotal) : 1
+  const result: Record<string, SellerValue> = {}
+
+  for (const item of tx.transaction_items) {
+    const itemCash = Number(item.subtotal) * billRatio * cashRatio
+    for (const s of item.transaction_item_staff) {
+      if (s.role !== 'sales') continue
+      const share = Math.round(itemCash * (Number(s.share_pct) / 100) * 10000) / 10000
+      if (!result[s.staff_id]) result[s.staff_id] = { staff_id: s.staff_id, staff_name: s.staff_name, value: 0 }
+      result[s.staff_id].value = Math.round((result[s.staff_id].value + share) * 10000) / 10000
+    }
+  }
+  return result
+}

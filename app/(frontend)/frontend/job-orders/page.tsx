@@ -415,6 +415,9 @@ function JobOrdersPageInner() {
       setConfirmMode('idle')
       setConfirmOpen(false)
       loadPending()
+    } else {
+      const data = await res.json().catch(() => ({ error: 'Confirm failed' }))
+      alert(`Confirm ไม่สำเร็จ: ${data.error ?? res.statusText}`)
     }
   }
 
