@@ -6,7 +6,8 @@ import { useAlert } from '@/lib/alert-context'
 import { useBranch } from '@/lib/branch-context'
 import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen } from 'lucide-react'
 import type { Tables } from '@/types/database'
-import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap } from './pos-types'
+import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap, BundleRaw } from './pos-types'
+import { bundleToSkuRow } from './pos-types'
 import MemberPickerModal, { MemberAvatar } from './components/MemberPickerModal'
 import BranchModal from './components/BranchModal'
 import ConsultModal from './components/ConsultModal'
@@ -16,7 +17,7 @@ import SalesAgencyModal, { type SalesAssignment } from './components/SalesAgency
 type Cat = Tables<'sku_categories'>
 type Grp = Tables<'sku_groups'>
 type Typ = Tables<'sku_types'>
-type KindFilter = 'service' | 'product' | 'deposit'
+type KindFilter = 'service' | 'product' | 'deposit' | 'bundle'
 
 interface PriceModal { sku: SkuRow; price: string; qty: string }
 
@@ -24,6 +25,7 @@ const KIND_TABS: { key: KindFilter; label: string }[] = [
   { key: 'service', label: 'บริการ' },
   { key: 'product', label: 'สินค้า' },
   { key: 'deposit', label: 'วงเงิน' },
+  { key: 'bundle', label: 'Bundle' },
 ]
 
 async function generateTxNo(sb: ReturnType<typeof createClient>, branchCode: string) {
@@ -136,8 +138,11 @@ export default function PosPage() {
       sb.from('users').select('id, username, full_name').order('username'),
       sb.from('user_permissions').select('user_id').eq('feature', 'frontend_pos').eq('granted', true),
       sb.from('user_permissions').select('user_id'),
-    ]).then(([{ data: s }, { data: c }, { data: g }, { data: t }, { data: b }, { data: st }, { data: pc }, { data: ct }, { data: ag }, { data: us }, { data: posPerm }, { data: anyPerm }]) => {
-      setSkus(((s ?? []) as SkuRow[]).filter(isLive))
+      sb.from('bundles').select('id, code, name, price, category_id').eq('is_active', true).order('code'),
+    ]).then(([{ data: s }, { data: c }, { data: g }, { data: t }, { data: b }, { data: st }, { data: pc }, { data: ct }, { data: ag }, { data: us }, { data: posPerm }, { data: anyPerm }, { data: bdl }]) => {
+      const liveSkus = ((s ?? []) as SkuRow[]).filter(isLive)
+      const bundleSkus = ((bdl ?? []) as unknown as BundleRaw[]).map(bundleToSkuRow)
+      setSkus([...liveSkus, ...bundleSkus])
       setCats(c ?? []); setGroups(g ?? []); setFilteredGroups(g ?? []); setTypes(t ?? []); setFilteredTypes(t ?? [])
       setAllBranches((b ?? []) as BranchSnap[])
       setAllStaff((st ?? []) as ClinicStaff[])

@@ -26,6 +26,8 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
   const groups: NavGroup[] = []
 
 
+  groups.push({ label: 'Tools', items: [{ label: 'Report Builder', href: '/backend/reports/customize' }] })
+
   if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL)) {
     const items: NavLeaf[] = []
     if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL_CUSTOMERS))

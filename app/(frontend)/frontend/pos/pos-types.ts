@@ -11,6 +11,34 @@ export type SkuRow = Tables<'skus'> & {
   sku_types: Pick<Typ, 'name' | 'unique_code'>
 }
 
+// Bundles live in a separate `bundles` table with a different shape.
+// Adapt one into the SkuRow shape so the POS browser/cart can treat it uniformly.
+export interface BundleRaw {
+  id: string
+  code: string
+  name: string
+  price: number
+  category_id: string | null
+}
+
+export function bundleToSkuRow(b: BundleRaw): SkuRow {
+  return {
+    id: b.id,
+    service_id: b.code,
+    name: b.name,
+    display_name: b.name,
+    price: b.price,
+    sku_kind: 'bundle',
+    unit: 'ชุด',
+    is_active: true,
+    is_visible: true,
+    category_id: b.category_id,
+    sku_categories: { name: 'Bundle', unique_code: '' },
+    sku_groups: { name: '', unique_code: '' },
+    sku_types: { name: '', unique_code: '' },
+  } as unknown as SkuRow
+}
+
 export type MemberSnap = Pick<
   Member,
   'id' | 'member_code' | 'first_name' | 'last_name' | 'nickname' | 'phone' | 'gender'

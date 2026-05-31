@@ -29,13 +29,11 @@ export function toISO(date: string, endOfDay = false) {
 export const CASH_TYPES = new Set(['cash', 'credit', 'transfer'])
 
 export interface SellerValue {
-  staff_id: string
   staff_name: string
   value: number
 }
 
 interface RawItemStaff {
-  staff_id: string
   staff_name: string
   role: string
   share_pct: number
@@ -73,13 +71,15 @@ export function computeSellerValues(tx: RawTxnForCalc): Record<string, SellerVal
   const billRatio = Number(tx.subtotal) > 0 ? Number(tx.total) / Number(tx.subtotal) : 1
   const result: Record<string, SellerValue> = {}
 
+  // Key by staff_name: transaction_item_staff.staff_id is NULL in this schema,
+  // staff_name holds the seller's username.
   for (const item of tx.transaction_items) {
     const itemCash = Number(item.subtotal) * billRatio * cashRatio
     for (const s of item.transaction_item_staff) {
       if (s.role !== 'sales') continue
       const share = Math.round(itemCash * (Number(s.share_pct) / 100) * 10000) / 10000
-      if (!result[s.staff_id]) result[s.staff_id] = { staff_id: s.staff_id, staff_name: s.staff_name, value: 0 }
-      result[s.staff_id].value = Math.round((result[s.staff_id].value + share) * 10000) / 10000
+      if (!result[s.staff_name]) result[s.staff_name] = { staff_name: s.staff_name, value: 0 }
+      result[s.staff_name].value = Math.round((result[s.staff_name].value + share) * 10000) / 10000
     }
   }
   return result
