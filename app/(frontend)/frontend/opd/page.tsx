@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, useCallback, useRef, Suspense } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
 import { Plus, XCircle, ClipboardPlus, X, Clock, ChevronRight, ChevronLeft, CheckCircle2, Search } from 'lucide-react'
 import { useBranch } from '@/lib/branch-context'
@@ -28,9 +29,29 @@ interface OpdVisit {
   created_at: string
   created_by_username: string | null
   completed_at: string | null
+  completed_by_username: string | null
   cancelled_at: string | null
   visit_purpose: string | null
   void_reason: string | null
+}
+
+interface JobOrderRow {
+  id: string
+  job_order_no: string
+  status: string
+  created_at: string
+  job_order_items: Array<{
+    qty_used: number
+    service_balance: { skus: { name: string; internal_id: string } | null } | null
+  }>
+}
+
+const OPD_LOOKBACK_DAYS = 7
+const PURPOSE_LABELS: Record<string, string> = {
+  receipt: 'ซื้อ (อ้างอิง Receipt)',
+  joborder: 'ทำ (อ้างอิง Job Order)',
+  consult: 'ปรึกษา',
+  followup: 'Follow up',
 }
 
 interface TodayOpd {
@@ -86,7 +107,8 @@ function fmtDate(dt: string | null) {
 function purposeBadge(p: string | null) {
   if (!p) return null
   const map: Record<string, { label: string; cls: string }> = {
-    receipt: { label: 'Receipt', cls: 'bg-blue-100 text-blue-700' },
+    receipt: { label: 'ซื้อ', cls: 'bg-blue-100 text-blue-700' },
+    joborder: { label: 'ทำ', cls: 'bg-amber-100 text-amber-700' },
     consult: { label: 'ปรึกษา', cls: 'bg-purple-100 text-purple-700' },
     followup: { label: 'Follow Up', cls: 'bg-green-100 text-green-700' },
   }
@@ -208,48 +230,94 @@ function MemberPicker({ onSelect, onClose }: {
 // ─── OPD Detail Popup ──────────────────────────────────────────────────────────
 const VOID_REASONS = ['ไม่สะดวกรอ', 'รอนานเกินไป', 'อื่นๆ'] as const
 
-function OpdDetailPopup({ visit, member, onClose, onVoided, onUpdated }: {
+const PURPOSE_KEYS = ['receipt', 'joborder', 'consult', 'followup'] as const
+
+function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUpdated, onRefresh }: {
   visit: OpdVisit
   member: Member
+  editorUsername: string
   onClose: () => void
   onVoided: () => void
   onUpdated: () => void
+  onRefresh: () => void
 }) {
   const [view, setView] = useState<'main' | 'history' | 'void'>('main')
 
-  // History state
-  const [purpose, setPurpose] = useState<string | null>(visit.visit_purpose)
+  // Purpose + note state
+  const [note, setNote] = useState(visit.chief_complaint ?? '')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [savedPurposes, setSavedPurposes] = useState<Set<string>>(new Set())
+
+  // Reference lists
   const [confirmedTxs, setConfirmedTxs] = useState<ConfirmedTx[]>([])
-  const [loadingTxs, setLoadingTxs] = useState(false)
   const [linkedTxIds, setLinkedTxIds] = useState<Set<string>>(new Set())
+  const [jobOrders, setJobOrders] = useState<JobOrderRow[]>([])
+  const [linkedJobIds, setLinkedJobIds] = useState<Set<string>>(new Set())
+  const [loadingHistory, setLoadingHistory] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [completing, setCompleting] = useState(false)
 
   // Void state
   const [voidReason, setVoidReason] = useState('ไม่สะดวกรอ')
   const [voidOther, setVoidOther] = useState('')
   const [voiding, setVoiding] = useState(false)
 
+  // Load existing purposes on mount (for Complete gate + badge)
+  useEffect(() => {
+    const supabase = createClient()
+    Promise.all([
+      supabase.from('opd_visit_purposes').select('purpose').eq('opd_visit_id', visit.id),
+      supabase.from('opd_visits').select('chief_complaint').eq('id', visit.id).single(),
+    ]).then(([{ data: purposes }, { data: v }]) => {
+      const set = new Set((purposes ?? []).map(r => r.purpose))
+      setSavedPurposes(set)
+      setSelected(new Set(set))
+      if (v?.chief_complaint) setNote(v.chief_complaint)
+    })
+  }, [visit.id])
+
+  // Load reference lists when opening History (7-day lookback)
   useEffect(() => {
     if (view !== 'history') return
     const supabase = createClient()
-    setLoadingTxs(true)
+    setLoadingHistory(true)
+    const cutoff = new Date(Date.now() - OPD_LOOKBACK_DAYS * 86400000).toISOString()
     Promise.all([
       supabase
         .from('transactions')
         .select('id, transaction_no, invoice_no, receipt_no, total, created_at, transaction_items(id, sku_name, display_name, qty, unit_price, subtotal)')
         .eq('member_id', member.id)
         .eq('status', 'confirmed')
+        .gte('created_at', cutoff)
         .order('created_at', { ascending: false }),
       supabase
         .from('opd_visit_transactions')
         .select('transaction_id')
         .eq('opd_visit_id', visit.id),
-    ]).then(([{ data: txs }, { data: linked }]) => {
+      supabase
+        .from('job_orders')
+        .select('id, job_order_no, status, created_at, job_order_items(qty_used, service_balance(skus(name, internal_id)))')
+        .eq('member_id', member.id)
+        .gte('created_at', cutoff)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('opd_visit_job_orders')
+        .select('job_order_id')
+        .eq('opd_visit_id', visit.id),
+    ]).then(([{ data: txs }, { data: linkedTx }, { data: jobs }, { data: linkedJob }]) => {
       setConfirmedTxs((txs ?? []) as ConfirmedTx[])
-      setLinkedTxIds(new Set((linked ?? []).map(r => r.transaction_id)))
-      setLoadingTxs(false)
+      setLinkedTxIds(new Set((linkedTx ?? []).map(r => r.transaction_id)))
+      setJobOrders((jobs ?? []) as unknown as JobOrderRow[])
+      setLinkedJobIds(new Set((linkedJob ?? []).map(r => r.job_order_id)))
+      setLoadingHistory(false)
     })
   }, [view, visit.id, member.id])
+
+  const togglePurpose = (key: string) => setSelected(prev => {
+    const n = new Set(prev)
+    if (n.has(key)) n.delete(key); else n.add(key)
+    return n
+  })
 
   const toggleTx = async (txId: string) => {
     const supabase = createClient()
@@ -263,13 +331,51 @@ function OpdDetailPopup({ visit, member, onClose, onVoided, onUpdated }: {
     }
   }
 
-  const savePurpose = async () => {
-    if (!purpose) return
+  const toggleJob = async (jobId: string) => {
+    const supabase = createClient()
+    if (linkedJobIds.has(jobId)) {
+      await supabase.from('opd_visit_job_orders').delete()
+        .eq('opd_visit_id', visit.id).eq('job_order_id', jobId)
+      setLinkedJobIds(prev => { const n = new Set(prev); n.delete(jobId); return n })
+    } else {
+      await supabase.from('opd_visit_job_orders').insert({ opd_visit_id: visit.id, job_order_id: jobId })
+      setLinkedJobIds(prev => new Set([...prev, jobId]))
+    }
+  }
+
+  const saveHistory = async () => {
     setSaving(true)
-    await createClient().from('opd_visits').update({ visit_purpose: purpose }).eq('id', visit.id)
+    const supabase = createClient()
+
+    // Sync opd_visit_purposes: insert added, delete removed
+    const added = [...selected].filter(p => !savedPurposes.has(p))
+    const removed = [...savedPurposes].filter(p => !selected.has(p))
+    if (added.length > 0) {
+      await supabase.from('opd_visit_purposes').insert(added.map(p => ({ opd_visit_id: visit.id, purpose: p })))
+    }
+    if (removed.length > 0) {
+      await supabase.from('opd_visit_purposes').delete().eq('opd_visit_id', visit.id).in('purpose', removed)
+    }
+
+    // Keep legacy single visit_purpose = first selected (badge/report backward-compat)
+    const firstPurpose = PURPOSE_KEYS.find(k => selected.has(k)) ?? null
+    await supabase.from('opd_visits')
+      .update({ visit_purpose: firstPurpose, chief_complaint: note.trim() || null })
+      .eq('id', visit.id)
+
+    setSavedPurposes(new Set(selected))
     setSaving(false)
-    onUpdated()
+    onRefresh()
     setView('main')
+  }
+
+  const completeVisit = async () => {
+    setCompleting(true)
+    await createClient().from('opd_visits')
+      .update({ status: 'completed', completed_at: new Date().toISOString(), completed_by_username: editorUsername || null })
+      .eq('id', visit.id)
+    setCompleting(false)
+    onUpdated()
   }
 
   const confirmVoid = async () => {
@@ -345,58 +451,51 @@ function OpdDetailPopup({ visit, member, onClose, onVoided, onUpdated }: {
               <X size={16} />
             </button>
           </div>
-          <div className="flex-1 overflow-auto p-5 space-y-4">
-            <p className="text-sm font-semibold text-gray-700">ลูกค้ามาทำอะไร?</p>
+          <div className="flex-1 overflow-auto p-5 space-y-5">
+            {/* Noted */}
+            <div className="space-y-1.5">
+              <label className="text-sm font-semibold text-gray-700">Noted การมาแต่ละครั้ง <span className="text-xs font-normal text-gray-400">(ไม่บังคับ)</span></label>
+              <textarea value={note} onChange={e => setNote(e.target.value)} rows={2}
+                placeholder="เช่น มาปรึกษาเรื่องฝ้า, นัด follow up หลังทำ..."
+                className="w-full rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 resize-none" />
+            </div>
 
-            {/* Receipt — confirmed transactions */}
+            <p className="text-sm font-semibold text-gray-700">ลูกค้ามาทำอะไร? <span className="text-xs font-normal text-gray-400">(เลือกได้หลายอย่าง)</span></p>
+
+            {/* ซื้อ — Receipt (7 days) */}
             <div className="space-y-2">
               <label className="flex items-center gap-3 cursor-pointer">
-                <input type="radio" name="purpose" value="receipt"
-                  checked={purpose === 'receipt'} onChange={() => setPurpose('receipt')}
-                  className="accent-blue-500" />
-                <span className="text-sm text-gray-800">อ้างอิง Receipt No.</span>
+                <input type="checkbox" checked={selected.has('receipt')} onChange={() => togglePurpose('receipt')} className="accent-blue-500 w-4 h-4" />
+                <span className="text-sm text-gray-800">ซื้อ (อ้างอิง Receipt — {OPD_LOOKBACK_DAYS} วันล่าสุด)</span>
               </label>
-              {purpose === 'receipt' && (
+              {selected.has('receipt') && (
                 <div className="ml-7 space-y-3">
-                  {loadingTxs ? (
-                    <div className="flex justify-center py-3">
-                      <div className="w-4 h-4 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
-                    </div>
+                  {loadingHistory ? (
+                    <div className="flex justify-center py-3"><div className="w-4 h-4 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" /></div>
                   ) : confirmedTxs.length === 0 ? (
-                    <p className="text-xs text-gray-400 py-2">ไม่พบ Transaction ที่ผ่าน Approval</p>
+                    <p className="text-xs text-gray-400 py-2">ไม่พบ Receipt ใน {OPD_LOOKBACK_DAYS} วันล่าสุด</p>
                   ) : (
                     confirmedTxs.map(tx => {
                       const linked = linkedTxIds.has(tx.id)
                       return (
                         <div key={tx.id} className={`rounded-xl border overflow-hidden transition-colors ${linked ? 'border-blue-400' : 'border-gray-200'}`}>
-                          {/* Receipt header row — click to toggle */}
-                          <button
-                            onClick={() => toggleTx(tx.id)}
-                            className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${linked ? 'bg-blue-50 hover:bg-blue-100' : 'bg-gray-50 hover:bg-gray-100'}`}
-                          >
+                          <button onClick={() => toggleTx(tx.id)}
+                            className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${linked ? 'bg-blue-50 hover:bg-blue-100' : 'bg-gray-50 hover:bg-gray-100'}`}>
                             <div className="flex items-center gap-3">
-                              {linked
-                                ? <CheckCircle2 size={15} className="text-blue-500 flex-shrink-0" />
-                                : <div className="w-[15px] h-[15px] rounded-full border-2 border-gray-300 flex-shrink-0" />
-                              }
+                              {linked ? <CheckCircle2 size={15} className="text-blue-500 flex-shrink-0" /> : <div className="w-[15px] h-[15px] rounded-full border-2 border-gray-300 flex-shrink-0" />}
                               <span className="text-sm font-bold text-gray-900">{tx.receipt_no ?? tx.invoice_no ?? tx.transaction_no}</span>
                               <span className="text-xs text-gray-400">{fmtDate(tx.created_at)}</span>
                             </div>
-                            <span className="text-sm font-semibold text-gray-700">
-                              {tx.total != null ? `฿${tx.total.toLocaleString()}` : '—'}
-                            </span>
+                            <span className="text-sm font-semibold text-gray-700">{tx.total != null ? `฿${tx.total.toLocaleString()}` : '—'}</span>
                           </button>
-                          {/* Items table */}
                           {tx.transaction_items.length > 0 && (
                             <table className="w-full text-xs border-t border-gray-100">
-                              <thead>
-                                <tr className="bg-white text-gray-400 font-medium">
-                                  <th className="text-left px-4 py-1.5">รายการ</th>
-                                  <th className="text-right px-3 py-1.5 w-12">จำนวน</th>
-                                  <th className="text-right px-3 py-1.5 w-20">ราคา/หน่วย</th>
-                                  <th className="text-right px-4 py-1.5 w-20">รวม</th>
-                                </tr>
-                              </thead>
+                              <thead><tr className="bg-white text-gray-400 font-medium">
+                                <th className="text-left px-4 py-1.5">รายการ</th>
+                                <th className="text-right px-3 py-1.5 w-12">จำนวน</th>
+                                <th className="text-right px-3 py-1.5 w-20">ราคา/หน่วย</th>
+                                <th className="text-right px-4 py-1.5 w-20">รวม</th>
+                              </tr></thead>
                               <tbody className="divide-y divide-gray-50">
                                 {tx.transaction_items.map(item => (
                                   <tr key={item.id} className="text-gray-700">
@@ -417,33 +516,72 @@ function OpdDetailPopup({ visit, member, onClose, onVoided, onUpdated }: {
               )}
             </div>
 
-            {/* Job Order – Coming Soon */}
-            <label className="flex items-center gap-3 opacity-40 cursor-not-allowed">
-              <input type="radio" name="purpose" disabled className="accent-blue-500" />
-              <span className="text-sm text-gray-800">อ้างอิง Job Order No.</span>
-              <span className="text-[10px] font-semibold text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">Coming Soon</span>
-            </label>
+            {/* ทำ — Job Order (7 days) */}
+            <div className="space-y-2">
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input type="checkbox" checked={selected.has('joborder')} onChange={() => togglePurpose('joborder')} className="accent-amber-500 w-4 h-4" />
+                <span className="text-sm text-gray-800">ทำ (อ้างอิง Job Order — {OPD_LOOKBACK_DAYS} วันล่าสุด)</span>
+              </label>
+              {selected.has('joborder') && (
+                <div className="ml-7 space-y-3">
+                  {loadingHistory ? (
+                    <div className="flex justify-center py-3"><div className="w-4 h-4 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" /></div>
+                  ) : jobOrders.length === 0 ? (
+                    <p className="text-xs text-gray-400 py-2">ไม่พบ Job Order ใน {OPD_LOOKBACK_DAYS} วันล่าสุด</p>
+                  ) : (
+                    jobOrders.map(jo => {
+                      const linked = linkedJobIds.has(jo.id)
+                      return (
+                        <div key={jo.id} className={`rounded-xl border overflow-hidden transition-colors ${linked ? 'border-amber-400' : 'border-gray-200'}`}>
+                          <button onClick={() => toggleJob(jo.id)}
+                            className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${linked ? 'bg-amber-50 hover:bg-amber-100' : 'bg-gray-50 hover:bg-gray-100'}`}>
+                            <div className="flex items-center gap-3">
+                              {linked ? <CheckCircle2 size={15} className="text-amber-500 flex-shrink-0" /> : <div className="w-[15px] h-[15px] rounded-full border-2 border-gray-300 flex-shrink-0" />}
+                              <span className="text-sm font-bold text-gray-900">{jo.job_order_no}</span>
+                              <span className="text-xs text-gray-400">{fmtDate(jo.created_at)}</span>
+                            </div>
+                            <span className="text-[10px] font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">{jo.status}</span>
+                          </button>
+                          {jo.job_order_items.length > 0 && (
+                            <table className="w-full text-xs border-t border-gray-100">
+                              <thead><tr className="bg-white text-gray-400 font-medium">
+                                <th className="text-left px-4 py-1.5">บริการ</th>
+                                <th className="text-right px-4 py-1.5 w-20">จำนวน</th>
+                              </tr></thead>
+                              <tbody className="divide-y divide-gray-50">
+                                {jo.job_order_items.map((it, i) => (
+                                  <tr key={i} className="text-gray-700">
+                                    <td className="px-4 py-1.5">{it.service_balance?.skus?.name ?? '—'}</td>
+                                    <td className="text-right px-4 py-1.5 tabular-nums font-medium">{it.qty_used}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
 
-            {/* Consult */}
+            {/* ปรึกษา */}
             <label className="flex items-center gap-3 cursor-pointer">
-              <input type="radio" name="purpose" value="consult"
-                checked={purpose === 'consult'} onChange={() => setPurpose('consult')}
-                className="accent-blue-500" />
+              <input type="checkbox" checked={selected.has('consult')} onChange={() => togglePurpose('consult')} className="accent-purple-500 w-4 h-4" />
               <span className="text-sm text-gray-800">ปรึกษา</span>
             </label>
 
             {/* Follow up */}
             <label className="flex items-center gap-3 cursor-pointer">
-              <input type="radio" name="purpose" value="followup"
-                checked={purpose === 'followup'} onChange={() => setPurpose('followup')}
-                className="accent-blue-500" />
+              <input type="checkbox" checked={selected.has('followup')} onChange={() => togglePurpose('followup')} className="accent-green-500 w-4 h-4" />
               <span className="text-sm text-gray-800">Follow up</span>
             </label>
           </div>
           <div className="px-5 pb-5 pt-3 border-t flex-shrink-0">
             <button
-              onClick={savePurpose}
-              disabled={!purpose || saving}
+              onClick={saveHistory}
+              disabled={saving}
               className="w-full rounded-2xl bg-blue-600 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
               {saving ? 'กำลังบันทึก...' : 'บันทึก'}
@@ -484,16 +622,29 @@ function OpdDetailPopup({ visit, member, onClose, onVoided, onUpdated }: {
             onClick={() => setView('history')}
             className="w-full flex items-center justify-between rounded-2xl bg-gray-50 border border-gray-100 px-5 py-3.5 hover:bg-blue-50 hover:border-blue-100 transition-colors"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <ClipboardPlus size={18} className="text-blue-500" />
               <span className="text-sm font-semibold text-gray-700">History</span>
-              {visit.visit_purpose && (
-                <span className="text-[10px] font-semibold text-blue-600 bg-blue-100 px-1.5 py-0.5 rounded-full">
-                  {purposeBadge(visit.visit_purpose) ? ({ receipt: 'Receipt', consult: 'ปรึกษา', followup: 'Follow Up' }[visit.visit_purpose] ?? visit.visit_purpose) : visit.visit_purpose}
+              {[...savedPurposes].map(p => (
+                <span key={p} className="text-[10px] font-semibold text-blue-600 bg-blue-100 px-1.5 py-0.5 rounded-full">
+                  {PURPOSE_LABELS[p] ?? p}
                 </span>
-              )}
+              ))}
             </div>
             <ChevronRight size={16} className="text-gray-400" />
+          </button>
+
+          <button
+            onClick={completeVisit}
+            disabled={savedPurposes.size === 0 || completing}
+            title={savedPurposes.size === 0 ? 'ต้องเลือกเหตุผลการมา (History) ก่อน Complete' : ''}
+            className="w-full flex items-center justify-between rounded-2xl bg-emerald-50 border border-emerald-100 px-5 py-3.5 hover:bg-emerald-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <div className="flex items-center gap-3">
+              <CheckCircle2 size={18} className="text-emerald-500" />
+              <span className="text-sm font-semibold text-emerald-700">{completing ? 'กำลังปิด...' : 'Complete Visit'}</span>
+            </div>
+            {savedPurposes.size === 0 && <span className="text-[10px] text-gray-400">เลือกเหตุผลก่อน</span>}
           </button>
 
           <button
@@ -538,6 +689,7 @@ function OpdCard({ row, onClick }: { row: TodayOpd; onClick: () => void }) {
 // ─── Page ──────────────────────────────────────────────────────────────────────
 function OpdPageInner() {
   const { selectedBranchId } = useBranch()
+  const searchParams = useSearchParams()
   const [todayList, setTodayList] = useState<TodayOpd[]>([])
   const [pendingList, setPendingList] = useState<TodayOpd[]>([])
   const [loading, setLoading] = useState(true)
@@ -546,6 +698,7 @@ function OpdPageInner() {
   const [selectedVisit, setSelectedVisit] = useState<OpdVisit | null>(null)
   const [selectedMember, setSelectedMember] = useState<Member | null>(null)
   const [currentUser, setCurrentUser] = useState<{ id: string; username: string } | null>(null)
+  const autoMemberIdRef = useRef(searchParams.get('member_id'))
 
   useEffect(() => {
     const supabase = createClient()
@@ -585,6 +738,21 @@ function OpdPageInner() {
 
   useEffect(() => { fetchAll() }, [fetchAll])
 
+  useEffect(() => {
+    const id = autoMemberIdRef.current
+    if (!id) return
+    const supabase = createClient()
+    supabase
+      .from('members')
+      .select('id, member_code, first_name, middle_name, last_name, nickname, gender')
+      .eq('id', id)
+      .single()
+      .then(({ data }) => {
+        if (data) handleSelectMember(data as Member)
+      })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const handleSelectMember = async (member: Member) => {
     setShowPicker(false)
     setCreating(true)
@@ -621,26 +789,33 @@ function OpdPageInner() {
         }
       }
 
-      const opdId = await generateOpdId(supabase, member.member_code)
-      const { data, error } = await supabase
-        .from('opd_visits')
-        .insert({
-          opd_id: opdId,
-          member_id: member.id,
-          member_code: member.member_code,
-          branch_id: selectedBranchId || null,
-          status: 'active',
-          created_by: createdBy,
-          created_by_username: createdByUsername,
-        })
-        .select()
-        .single()
+      let data = null
+      let error = null
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const opdId = await generateOpdId(supabase, member.member_code)
+        const result = await supabase
+          .from('opd_visits')
+          .insert({
+            opd_id: opdId,
+            member_id: member.id,
+            member_code: member.member_code,
+            branch_id: selectedBranchId || null,
+            status: 'active',
+            created_by: createdBy,
+            created_by_username: createdByUsername,
+          })
+          .select()
+          .single()
+        data = result.data
+        error = result.error
+        if (!error || (error as { code?: string }).code !== '23505') break
+      }
 
       setCreating(false)
 
       if (error) {
         console.error('[OPD create error]', error)
-        alert(`สร้าง OPD ไม่สำเร็จ: ${error.message}`)
+        alert(`สร้าง OPD ไม่สำเร็จ: ${(error as { message?: string }).message}`)
         return
       }
 
@@ -687,9 +862,11 @@ function OpdPageInner() {
         <OpdDetailPopup
           visit={selectedVisit}
           member={selectedMember}
+          editorUsername={currentUser?.username ?? ''}
           onClose={closePopup}
           onVoided={() => { closePopup(); fetchAll() }}
           onUpdated={handleUpdated}
+          onRefresh={fetchAll}
         />
       )}
       {creating && (

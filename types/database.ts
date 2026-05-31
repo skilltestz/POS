@@ -1517,12 +1517,78 @@ export type Database = {
           },
         ]
       }
+      opd_visit_purposes: {
+        Row: {
+          created_at: string | null
+          id: string
+          opd_visit_id: string
+          purpose: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          opd_visit_id: string
+          purpose: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          opd_visit_id?: string
+          purpose?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "opd_visit_purposes_opd_visit_id_fkey"
+            columns: ["opd_visit_id"]
+            isOneToOne: false
+            referencedRelation: "opd_visits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      opd_visit_job_orders: {
+        Row: {
+          created_at: string | null
+          id: string
+          job_order_id: string
+          opd_visit_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          job_order_id: string
+          opd_visit_id: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          job_order_id?: string
+          opd_visit_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "opd_visit_job_orders_job_order_id_fkey"
+            columns: ["job_order_id"]
+            isOneToOne: false
+            referencedRelation: "job_orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "opd_visit_job_orders_opd_visit_id_fkey"
+            columns: ["opd_visit_id"]
+            isOneToOne: false
+            referencedRelation: "opd_visits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       opd_visits: {
         Row: {
           branch_id: string | null
           cancelled_at: string | null
           chief_complaint: string | null
           completed_at: string | null
+          completed_by_username: string | null
           created_at: string | null
           created_by: string | null
           created_by_username: string | null
@@ -1540,6 +1606,7 @@ export type Database = {
           cancelled_at?: string | null
           chief_complaint?: string | null
           completed_at?: string | null
+          completed_by_username?: string | null
           created_at?: string | null
           created_by?: string | null
           created_by_username?: string | null
@@ -1557,6 +1624,7 @@ export type Database = {
           cancelled_at?: string | null
           chief_complaint?: string | null
           completed_at?: string | null
+          completed_by_username?: string | null
           created_at?: string | null
           created_by?: string | null
           created_by_username?: string | null
