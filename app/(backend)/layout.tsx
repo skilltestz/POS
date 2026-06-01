@@ -34,7 +34,8 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
       items: [
         { label: 'ยอดขายแยกตามสาขา', href: '/backend/reports/backoffice/branch-sale' },
         { label: 'ผลงานพนักงานขาย', href: '/backend/reports/backoffice/sale-counselor' },
-        { label: 'ค่ามือแพทย์ (Consult & DF)', href: '/backend/reports/backoffice/doctor-consult-df' },
+        { label: 'ค่ามือแพทย์ (Consult)', href: '/backend/reports/backoffice/doctor-consult' },
+        { label: 'ค่ามือแพทย์ (DF)', href: '/backend/reports/backoffice/doctor-df' },
         { label: 'รับชำระเงินรายวัน', href: '/backend/reports/backoffice/daily-payment' },
       ],
     })
