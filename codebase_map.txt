@@ -33,20 +33,13 @@ app/(backend)/backend/sales-staff/userrole/page.tsx       | CRUD roles + assign 
 app/(backend)/backend/users/page.tsx           | User list + permission tree (bidirectional cascade) | UsersPage            | users(r), user_permissions(r,w)
 
 APP — BACKEND (reports)
-app/(backend)/backend/reports/page.tsx                          | Redirect stub                              | —              | —
-app/(backend)/backend/reports/general/sales/page.tsx            | รายการขาย (ของฉัน)                         | GeneralSalesPage | transactions(r)
-app/(backend)/backend/reports/general/daily/page.tsx            | สรุปยอดขายรายวัน (สาขาของฉัน)              | GeneralDailyPage | transactions(r), users(r)
-app/(backend)/backend/reports/general/services/page.tsx         | ยอดขายรายบริการ [DEPRECATED→backoffice]    | —              | transaction_items(r)
-app/(backend)/backend/reports/backoffice/summary/page.tsx       | สรุปรายสาขา                                | SummaryPage    | transactions(r)
-app/(backend)/backend/reports/backoffice/daily/page.tsx         | สรุปยอดขายรายวัน (ทุกสาขา)                 | DailyPage      | transactions(r)
-app/(backend)/backend/reports/backoffice/dailypayment/page.tsx  | สรุปการชำระเงินรายวัน + export XLSX        | DailyPayPage   | transactions(r)+transaction_payments(r)+branches(r)+members(r)
-app/(backend)/backend/reports/backoffice/services/page.tsx      | ยอดขายรายบริการ (ทุกสาขา)                  | ServicesPage   | transaction_items(r)+joins(transactions,skus)
-app/(backend)/backend/reports/backoffice/commission/page.tsx    | ค่ามือ [DEPRECATED→staffcommission]        | —              | job_order_item_tasks(r)+joins
-app/(backend)/backend/reports/backoffice/staffcommission/page.tsx | ค่ามือ Staff (therapist); export XLSX     | StaffCommPage  | job_order_item_tasks(r)+joins(job_orders,clinic_staff,service_tasks,job_order_items,service_balance,skus)
-app/(backend)/backend/reports/backoffice/doctordf/page.tsx      | DF แพทย์ (doctor); export XLSX             | DoctorDFPage   | job_order_item_tasks(r)+joins(same as staffcommission)
-app/(backend)/backend/reports/accounting/payments/page.tsx      | สรุปยอดชำระ                                | PaymentsPage   | transactions(r)+transaction_payments(r)
-app/(backend)/backend/reports/accounting/deposit-lineage/page.tsx | สายการใช้ deposit (debit→credit allocation) | DepositLineagePage | deposit_transactions(r)+transactions(r)+members(r)
-app/(backend)/backend/reports/special/customers/page.tsx        | ข้อมูลลูกค้า                               | CustomerRptPage | members(r)
+app/(backend)/backend/reports/page.tsx                              | Redirect stub                                         | —                   | —
+app/(backend)/backend/reports/backoffice/branch-sale/page.tsx       | ยอดขายแยกตามสาขา; date range + branch filter          | BranchSalePage      | transactions(r)+transaction_items(r)+transaction_branches(r)
+app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | ผลงานพนักงานขาย (Performance); date range filter      | SaleCounselorPage   | transactions(r)+transaction_item_staff(r)
+app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | ค่ามือแพทย์ (Consult & DF); date range filter         | DoctorConsultDFPage | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)+sku_categories(r)
+app/(backend)/backend/reports/backoffice/daily-payment/page.tsx     | รับชำระเงินรายวัน; date range filter                  | DailyPaymentPage    | transactions(r)+transaction_payments(r)
+app/(backend)/backend/reports/customize/page.tsx                    | Report Builder (custom query tool)                    | CustomizePage       | —
+app/(backend)/backend/reports/special/customers/page.tsx            | ข้อมูลลูกค้า                                          | CustomerRptPage     | members(r)
 
 APP — BACKEND (SKU management)
 app/(backend)/backend/skus/[kind]/page.tsx         | SKU list (service|product|deposit); TaskLinkPopup (service only) | SkuListPage | skus(r), sku_categories(r), sku_groups(r), sku_types(r), service_tasks(r), service_task_groups(r), sku_service_tasks(r,w)

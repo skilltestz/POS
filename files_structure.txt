@@ -1,5 +1,5 @@
 Clinic-CRM — Directory Tree (source files only, no node_modules)
-Updated: 2026-05-26
+Updated: 2026-06-01
 ==============================================================
 
 /
@@ -21,11 +21,14 @@ Updated: 2026-05-26
 │   │       ├── bundle/{page,new/page}.tsx      (stub)
 │   │       ├── branches/page.tsx               CRUD branches
 │   │       ├── reports/
-│   │       │   ├── _components/                ReportShell, report-utils
-│   │       │   ├── general/{sales,daily,services}/page.tsx
-│   │       │   ├── backoffice/{summary,daily,dailypayment,services,commission,staffcommission,doctordf}/page.tsx
-│   │       │   ├── accounting/{payments,deposit-lineage}/page.tsx
-│   │       │   └── special/customers/page.tsx
+│   │       │   ├── _components/                ReportShell, report-utils (formatters, tx-no helpers)
+│   │       │   ├── backoffice/
+│   │       │   │   ├── branch-sale/page.tsx    ยอดขายแยกตามสาขา
+│   │       │   │   ├── sale-counselor/page.tsx ผลงานพนักงานขาย (Performance)
+│   │       │   │   ├── doctor-consult-df/page.tsx ค่ามือแพทย์ Consult & DF
+│   │       │   │   └── daily-payment/page.tsx  รับชำระเงินรายวัน
+│   │       │   ├── customize/page.tsx          Report Builder
+│   │       │   └── special/customers/page.tsx  ข้อมูลลูกค้า
 │   │       ├── sales-staff/
 │   │       │   ├── usermanagement/page.tsx     CRUD sales staff + per-user dashboard canvas
 │   │       │   └── userrole/page.tsx           CRUD roles + assign dashboards (with preview)

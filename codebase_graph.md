@@ -1,6 +1,24 @@
 # Clinic-CRM — Import Dependency Graph
 Updated: 2026-05-26 (rev 4)
 
+## New in rev 5 (2026-06-01)
+```
+app/(backend)/backend/reports/backoffice/branch-sale/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → reports/_components/report-utils.ts
+app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → reports/_components/report-utils.ts
+app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → reports/_components/report-utils.ts
+app/(backend)/backend/reports/backoffice/daily-payment/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → reports/_components/report-utils.ts
+```
+Removed (pages deleted): general/*, backoffice/{summary,daily,dailypayment,services,commission,staffcommission,doctordf}, accounting/*
+Permissions pruned in lib/permissions.ts: REPORT_GENERAL*, REPORT_BACKOFFICE_* sub-perms, REPORT_ACCOUNTING*
+
 ## New in rev 4
 ```
 lib/alert-context.tsx        → react [ext], lucide-react [ext]
@@ -17,13 +35,9 @@ app/(backend)/backend/sales-staff/userrole/page.tsx
   → lib/supabase-browser.ts, lib/dashboard-registry.tsx, lib/alert-context.tsx
 app/api/wallet/balance/route.ts
   → lib/supabase-server.ts, @supabase/supabase-js [ext]
-app/(backend)/backend/reports/accounting/deposit-lineage/page.tsx
-  → lib/supabase-browser.ts, lib/alert-context.tsx, xlsx [ext], reports/_components/*
-app/(backend)/backend/reports/backoffice/dailypayment/page.tsx
-  → lib/supabase-browser.ts, lib/alert-context.tsx, xlsx [ext], reports/_components/*
 ```
 
-Convention (rev 4): every page/route doing DB ops imports `useAlert` and calls
+Convention (rev 4+): every page/route doing DB ops imports `useAlert` and calls
 `handleDbError(err, 'context')` on failure paths.
 
 

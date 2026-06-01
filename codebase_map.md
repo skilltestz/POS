@@ -1,5 +1,5 @@
 # Clinic-CRM — Detailed Codebase Map
-Updated: 2026-05-25 (rev 3)
+Updated: 2026-06-01 (rev 5)
 
 ---
 
@@ -125,42 +125,30 @@ User list + permission tree grid with bidirectional cascade.
 
 ## `app/(backend)` — Reports
 
-### `app/(backend)/backend/reports/general/sales/page.tsx`
-รายการขาย (ของฉัน). DB: `transactions`(r) + joins
+Permission gate: `backend_reports` (parent) → `backend_report_backoffice` or `backend_report_special`.
 
-### `app/(backend)/backend/reports/general/daily/page.tsx`
-สรุปยอดขายรายวัน (สาขาของฉัน). DB: `transactions`(r), `users`(r)
+### `app/(backend)/backend/reports/backoffice/branch-sale/page.tsx`
+ยอดขายแยกตามสาขา. Filter: date range + branch. Permission: `backend_report_backoffice`.
+- DB: `transactions`(r) + `transaction_items`(r) + `transaction_branches`(r)
 
-### `app/(backend)/backend/reports/general/services/page.tsx`
-**[DEPRECATED — ควรลบ]** moved to backoffice.
+### `app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx`
+ผลงานพนักงานขาย (Performance). Filter: date range. Permission: `backend_report_backoffice`.
+- DB: `transactions`(r) + `transaction_item_staff`(r)
+- Performance แยก Cash vs Deposit โดยใช้ `payment_cash` / `payment_deposit` จาก `transaction_items`
 
-### `app/(backend)/backend/reports/backoffice/summary/page.tsx`
-สรุปรายสาขา. DB: `transactions`(r)
+### `app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx`
+ค่ามือแพทย์ (Consult & DF). Filter: date range. Permission: `backend_report_backoffice`.
+- DB: `transactions`(r) + `job_orders`(r) + `job_order_item_tasks`(r) + `job_order_items`(r) + `service_balance`(r) + `skus`(r) + `clinic_staff`(r) + `doctor_groups`(r) + `doctor_group_category_rates`(r) + `sku_categories`(r)
 
-### `app/(backend)/backend/reports/backoffice/daily/page.tsx`
-สรุปยอดขายรายวัน (ทุกสาขา). DB: `transactions`(r)
+### `app/(backend)/backend/reports/backoffice/daily-payment/page.tsx`
+รับชำระเงินรายวัน. Filter: date range. Permission: `backend_report_backoffice`.
+- DB: `transactions`(r) + `transaction_payments`(r)
 
-### `app/(backend)/backend/reports/backoffice/services/page.tsx`
-ยอดขายรายบริการ. DB: `transaction_items`(r) + joins(`transactions`, `skus`)
-
-### `app/(backend)/backend/reports/backoffice/staffcommission/page.tsx`
-ค่ามือ Staff (role=therapist). Exportable XLSX.
-- Filter: date range, branch, staff name
-- DB: `job_order_item_tasks`(r) + joins(`job_orders`, `clinic_staff`, `service_tasks`, `job_order_items`, `service_balance`, `skus`)
-- Filter: `staff_role = 'therapist'`
-
-### `app/(backend)/backend/reports/backoffice/doctordf/page.tsx`
-DF แพทย์ (role=doctor). Same structure as staffcommission. Exportable XLSX.
-- DB: same join chain; filter `staff_role = 'doctor'`
-
-### `app/(backend)/backend/reports/backoffice/commission/page.tsx`
-**[DEPRECATED — ควรลบ]** replaced by staffcommission.
-
-### `app/(backend)/backend/reports/accounting/payments/page.tsx`
-สรุปยอดชำระ. DB: `transactions`(r), `transaction_payments`(r)
+### `app/(backend)/backend/reports/customize/page.tsx`
+Report Builder (custom query tool). Permission: `backend_reports`.
 
 ### `app/(backend)/backend/reports/special/customers/page.tsx`
-ข้อมูลลูกค้า. DB: `members`(r)
+ข้อมูลลูกค้า. Permission: `backend_report_special_customers`. DB: `members`(r)
 
 ---
 
