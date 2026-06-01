@@ -192,6 +192,9 @@ export type Database = {
           is_active: boolean | null
           name: string
           price: number
+          price_max: number | null
+          price_min: number | null
+          price_type: string
         }
         Insert: {
           code: string
@@ -200,6 +203,9 @@ export type Database = {
           is_active?: boolean | null
           name: string
           price?: number
+          price_max?: number | null
+          price_min?: number | null
+          price_type?: string
         }
         Update: {
           code?: string
@@ -208,6 +214,9 @@ export type Database = {
           is_active?: boolean | null
           name?: string
           price?: number
+          price_max?: number | null
+          price_min?: number | null
+          price_type?: string
         }
         Relationships: []
       }
@@ -2416,8 +2425,13 @@ export type Database = {
       }
       transaction_items: {
         Row: {
+          bundle_code: string | null
+          bundle_id: string | null
+          cash_ratio: number | null
+          category_name: string | null
           created_at: string | null
           display_name: string | null
+          group_name: string | null
           id: string
           item_discount: number
           net_amount: number
@@ -2430,12 +2444,18 @@ export type Database = {
           sku_name: string
           subtotal: number
           transaction_id: string
+          type_name: string | null
           unit: string | null
           unit_price: number
         }
         Insert: {
+          bundle_code?: string | null
+          bundle_id?: string | null
+          cash_ratio?: number | null
+          category_name?: string | null
           created_at?: string | null
           display_name?: string | null
+          group_name?: string | null
           id?: string
           item_discount?: number
           net_amount?: number
@@ -2448,12 +2468,18 @@ export type Database = {
           sku_name: string
           subtotal: number
           transaction_id: string
+          type_name?: string | null
           unit?: string | null
           unit_price: number
         }
         Update: {
+          bundle_code?: string | null
+          bundle_id?: string | null
+          cash_ratio?: number | null
+          category_name?: string | null
           created_at?: string | null
           display_name?: string | null
+          group_name?: string | null
           id?: string
           item_discount?: number
           net_amount?: number
@@ -2466,6 +2492,7 @@ export type Database = {
           sku_name?: string
           subtotal?: number
           transaction_id?: string
+          type_name?: string | null
           unit?: string | null
           unit_price?: number
         }

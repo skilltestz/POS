@@ -11,6 +11,9 @@ type BundleRow = {
   code: string
   name: string
   price: number
+  price_type: string
+  price_min: number | null
+  price_max: number | null
   is_active: boolean | null
   remark: string | null
   valid_from: string | null
@@ -58,7 +61,8 @@ function formatPrice(n: number) {
   return n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-async function recalcFaceValues(bundleId: string, bundlePrice: number) {
+async function recalcFaceValues(bundleId: string, bundlePrice: number, priceType: string) {
+  if (priceType === 'open') return // face_value calculated at POS sale time
   const sb = createClient()
   const { data: items } = await (sb as any)
     .from('bundle_items')
@@ -147,7 +151,7 @@ function AddOnPopup({ bundle, onClose }: { bundle: BundleRow; onClose: () => voi
     } else {
       await (sb as any).from('bundle_items').insert({ bundle_id: bundle.id, sku_id: selectedSku.id, qty, face_value: 0 })
     }
-    await recalcFaceValues(bundle.id, bundle.price)
+    await recalcFaceValues(bundle.id, bundle.price, bundle.price_type)
     await loadItems()
     setSaving(false)
     setPage('list')
@@ -159,7 +163,7 @@ function AddOnPopup({ bundle, onClose }: { bundle: BundleRow; onClose: () => voi
     if (!existing) return
     const sb = createClient()
     await (sb as any).from('bundle_items').delete().eq('id', existing.id)
-    await recalcFaceValues(bundle.id, bundle.price)
+    await recalcFaceValues(bundle.id, bundle.price, bundle.price_type)
     await loadItems()
   }
 
@@ -354,7 +358,10 @@ function EditPopup({ bundle, cats, groups, types, onClose, onSaved }: {
 }) {
   const { handleDbError } = useAlert()
   const [name, setName] = useState(bundle.name)
+  const [priceType, setPriceType] = useState<'fix' | 'open'>((bundle.price_type as 'fix' | 'open') ?? 'fix')
   const [price, setPrice] = useState(String(bundle.price))
+  const [priceMin, setPriceMin] = useState(String(bundle.price_min ?? ''))
+  const [priceMax, setPriceMax] = useState(String(bundle.price_max ?? ''))
   const [catId, setCatId] = useState(bundle.category_id ?? '')
   const [grpId, setGrpId] = useState(bundle.group_id ?? '')
   const [typId, setTypId] = useState(bundle.type_id ?? '')
@@ -368,16 +375,25 @@ function EditPopup({ bundle, cats, groups, types, onClose, onSaved }: {
   const filteredTypes = types.filter(t => !grpId || t.group_id === grpId)
 
   const handleSave = async () => {
-    if (!name.trim() || !price) return
+    if (!name.trim()) return
+    if (priceType === 'fix' && !price) return
+    if (priceType === 'open' && (!priceMin || !priceMax)) return
     setSaving(true)
     const sb = createClient()
+    const resolvedPrice = priceType === 'fix' ? (parseFloat(price) || 0) : (parseFloat(priceMin) || 0)
     const { error } = await (sb as any).from('bundles').update({
-      name: name.trim(), price: parseFloat(price) || 0,
+      name: name.trim(), price: resolvedPrice,
+      price_type: priceType,
+      price_min: priceType === 'open' ? (parseFloat(priceMin) || null) : null,
+      price_max: priceType === 'open' ? (parseFloat(priceMax) || null) : null,
       category_id: catId || null, group_id: grpId || null, type_id: typId || null,
       valid_from: validFrom || null, valid_until: validUntil || null,
       is_active: isActive, remark: remark.trim() || null,
     }).eq('id', bundle.id)
-    if (!handleDbError(error, 'บันทึก Bundle')) { onSaved(); onClose() }
+    if (!handleDbError(error, 'บันทึก Bundle')) {
+      await recalcFaceValues(bundle.id, resolvedPrice, priceType)
+      onSaved(); onClose()
+    }
     setSaving(false)
   }
 
@@ -423,12 +439,29 @@ function EditPopup({ bundle, cats, groups, types, onClose, onSaved }: {
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">ราคา (บาท) <span className="text-red-500">*</span></label>
-              <input type="number" min="0" step="0.01" value={price} onChange={e => setPrice(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-2">วิธีตั้งราคา</label>
+            <div className="flex gap-2 mb-3">
+              {(['fix', 'open'] as const).map(t => (
+                <button key={t} type="button" onClick={() => setPriceType(t)}
+                  className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${priceType === t ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-gray-300 text-gray-500 hover:border-gray-400'}`}>
+                  {t === 'fix' ? 'Fix Price' : 'Open Price'}
+                </button>
+              ))}
             </div>
+            {priceType === 'fix' ? (
+              <input type="number" min="0" step="0.01" value={price} onChange={e => setPrice(e.target.value)} placeholder="0.00"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" min="0" step="0.01" value={priceMin} onChange={e => setPriceMin(e.target.value)} placeholder="ราคาต่ำสุด"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <input type="number" min="0" step="0.01" value={priceMax} onChange={e => setPriceMax(e.target.value)} placeholder="ราคาสูงสุด"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">สถานะ</label>
               <div className="flex gap-4 pt-2">
@@ -587,7 +620,11 @@ export default function BundleManagementPage() {
                         <td className="px-4 py-3 text-gray-500 text-xs">{b.bundle_categories?.name ?? '—'}</td>
                         <td className="px-4 py-3 text-gray-500 text-xs">{b.bundle_groups?.name ?? '—'}</td>
                         <td className="px-4 py-3 text-gray-500 text-xs">{b.bundle_types?.name ?? '—'}</td>
-                        <td className="px-4 py-3 text-right text-gray-700 tabular-nums">{formatPrice(b.price)}</td>
+                        <td className="px-4 py-3 text-right">
+                          {b.price_type === 'open'
+                            ? <><span className="text-[10px] font-semibold text-amber-600 bg-amber-50 rounded px-1.5 py-0.5">Open</span><div className="text-xs text-gray-500 tabular-nums mt-0.5">{formatPrice(b.price_min ?? 0)}–{formatPrice(b.price_max ?? 0)}</div></>
+                            : <span className="text-gray-700 tabular-nums">{formatPrice(b.price)}</span>}
+                        </td>
                         <td className="px-4 py-3">
                           <button onClick={() => toggleActive(b)} className="inline-flex items-center gap-1 text-xs font-medium">
                             {b.is_active !== false

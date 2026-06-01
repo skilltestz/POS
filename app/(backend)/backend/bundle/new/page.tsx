@@ -20,7 +20,10 @@ export default function NewBundlePage() {
 
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
+  const [priceType, setPriceType] = useState<'fix' | 'open'>('fix')
   const [price, setPrice] = useState('')
+  const [priceMin, setPriceMin] = useState('')
+  const [priceMax, setPriceMax] = useState('')
   const [catId, setCatId] = useState('')
   const [grpId, setGrpId] = useState('')
   const [typId, setTypId] = useState('')
@@ -62,13 +65,19 @@ export default function NewBundlePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!await validateCode(code)) return
-    if (!name.trim() || !price) return
+    if (!name.trim()) return
+    if (priceType === 'fix' && !price) return
+    if (priceType === 'open' && (!priceMin || !priceMax)) return
     setSaving(true)
     const sb = createClient()
+    const resolvedPrice = priceType === 'fix' ? (parseFloat(price) || 0) : (parseFloat(priceMin) || 0)
     const { error } = await (sb as any).from('bundles').insert({
       code: code.trim(),
       name: name.trim(),
-      price: parseFloat(price) || 0,
+      price: resolvedPrice,
+      price_type: priceType,
+      price_min: priceType === 'open' ? (parseFloat(priceMin) || null) : null,
+      price_max: priceType === 'open' ? (parseFloat(priceMax) || null) : null,
       category_id: catId || null,
       group_id: grpId || null,
       type_id: typId || null,
@@ -140,17 +149,46 @@ export default function NewBundlePage() {
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">ราคา (บาท) <span className="text-red-500">*</span></label>
-              <input type="number" min="0" step="0.01" value={price} onChange={e => setPrice(e.target.value)} placeholder="0.00"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">หน่วย</label>
-              <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-500">คอร์ส (ค่าคงที่)</div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-2">วิธีตั้งราคา <span className="text-red-500">*</span></label>
+            <div className="flex gap-3">
+              {(['fix', 'open'] as const).map(t => (
+                <button key={t} type="button" onClick={() => setPriceType(t)}
+                  className={`flex-1 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors ${priceType === t ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-gray-300 text-gray-600 hover:border-gray-400'}`}>
+                  {t === 'fix' ? 'Fix Price' : 'Open Price'}
+                </button>
+              ))}
             </div>
           </div>
+
+          {priceType === 'fix' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">ราคา (บาท) <span className="text-red-500">*</span></label>
+                <input type="number" min="0" step="0.01" value={price} onChange={e => setPrice(e.target.value)} placeholder="0.00"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <p className="text-[10px] text-gray-400 mt-1">ราคาคงที่ — face_value คำนวณอัตโนมัติ</p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">หน่วย</label>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-500">คอร์ส (ค่าคงที่)</div>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">ราคาต่ำสุด (บาท) <span className="text-red-500">*</span></label>
+                <input type="number" min="0" step="0.01" value={priceMin} onChange={e => setPriceMin(e.target.value)} placeholder="0.00"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">ราคาสูงสุด (บาท) <span className="text-red-500">*</span></label>
+                <input type="number" min="0" step="0.01" value={priceMax} onChange={e => setPriceMax(e.target.value)} placeholder="0.00"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              </div>
+              <p className="col-span-2 text-[10px] text-amber-600">Open Price — ราคา/หน่วย (face_value) คำนวณตอนขายจากยอดที่กรอก</p>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -188,7 +226,7 @@ export default function NewBundlePage() {
               className="rounded-lg border border-gray-300 px-5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
               ยกเลิก
             </button>
-            <button type="submit" disabled={saving || !code.trim() || !name.trim() || !price || !!codeError}
+            <button type="submit" disabled={saving || !code.trim() || !name.trim() || !!codeError || (priceType === 'fix' ? !price : !priceMin || !priceMax)}
               className="rounded-lg bg-indigo-600 px-6 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors">
               {saving ? 'กำลังสร้าง...' : 'สร้าง Bundle'}
             </button>

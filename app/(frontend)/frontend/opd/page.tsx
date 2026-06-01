@@ -736,6 +736,7 @@ function OpdPageInner() {
 
   useEffect(() => {
     const id = autoMemberIdRef.current
+    autoMemberIdRef.current = null  // prevent double-fire (React StrictMode)
     if (!id) return
     const supabase = createClient()
     supabase

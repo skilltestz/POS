@@ -18,6 +18,8 @@ export interface BundleRaw {
   code: string
   name: string
   price: number
+  price_type: 'fix' | 'open'
+  price_max: number | null
   category_id: string | null
 }
 
@@ -28,6 +30,8 @@ export function bundleToSkuRow(b: BundleRaw): SkuRow {
     name: b.name,
     display_name: b.name,
     price: b.price,
+    price_type: b.price_type === 'fix' ? 'fixed' : 'open',
+    price_max: b.price_max,
     sku_kind: 'bundle',
     unit: 'ชุด',
     is_active: true,

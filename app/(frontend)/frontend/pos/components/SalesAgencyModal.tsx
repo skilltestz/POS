@@ -41,13 +41,15 @@ interface Props {
 function round4(n: number): number { return Math.round(n * 10000) / 10000 }
 function round2(n: number): number { return Math.round(n * 100) / 100 }
 
-function distributePercent(n: number): number[] {
-  if (n === 0) return []
-  const base = Math.floor(10000 / n) / 100
-  const arr: number[] = Array(n).fill(base)
-  const used = round2(base * n)
-  arr[n - 1] = round2(arr[n - 1] + (100 - used))
-  return arr
+// Distribute `pool` percent evenly among rows using LRM, recompute amounts.
+function splitPool<T extends { sharePct: number; amount: number }>(rows: T[], pool: number, lineTotal: number): T[] {
+  if (rows.length === 0) return rows
+  const poolClamped = Math.max(0, Math.min(100, pool))
+  const base = Math.floor(poolClamped / rows.length * 100) / 100
+  const pcts = Array(rows.length).fill(base) as number[]
+  const remainder = round2(poolClamped - round2(base * rows.length))
+  pcts[pcts.length - 1] = round2(pcts[pcts.length - 1] + remainder)
+  return rows.map((r, i) => ({ ...r, sharePct: pcts[i], amount: round4(lineTotal * pcts[i] / 100) }))
 }
 
 export default function SalesAgencyModal({
@@ -87,75 +89,71 @@ export default function SalesAgencyModal({
   const sumSaleAmt = current.salespeople.reduce((s, p) => s + p.amount, 0)
   const sumAgyPct = current.agencies.reduce((s, a) => s + a.sharePct, 0)
   const sumAgyAmt = current.agencies.reduce((s, a) => s + a.amount, 0)
-  const overSale = sumSaleAmt - itemTotal > 0.01
-  const overAgy = sumAgyAmt - itemTotal > 0.01
+  // Sale% + Agency% combined must not exceed 100%
+  const combinedPct = round2(sumSalePct + sumAgyPct)
+  const overCombined = combinedPct > 100 + 0.01
 
   const canSave = cart.every(item => {
     const a = byItem[item.sku.id] ?? defaultAssignment(itemTotalOf(item.sku.id))
-    const t = itemTotalOf(item.sku.id)
-    const sa = a.salespeople.reduce((s, p) => s + p.amount, 0)
-    const ag = a.agencies.reduce((s, x) => s + x.amount, 0)
-    return sa - t <= 0.01 && ag - t <= 0.01
+    const sp = a.salespeople.reduce((s, p) => s + p.sharePct, 0)
+    const ap = a.agencies.reduce((s, x) => s + x.sharePct, 0)
+    return round2(sp + ap) <= 100 + 0.01
   })
 
   const updateCurrent = (patch: Partial<ItemSalesAssignment>) =>
     setByItem(prev => ({ ...prev, [activeItem]: { ...current, ...patch } }))
 
-  function redistribute<T extends { sharePct: number; amount: number }>(rows: T[], lineTotal: number): T[] {
-    if (rows.length === 0) return rows
-    const pcts = distributePercent(rows.length)
-    const amts = pcts.map(p => round4(lineTotal * p / 100))
-    const sumExceptLast = amts.slice(0, -1).reduce((s, a) => s + a, 0)
-    amts[amts.length - 1] = round4(lineTotal - sumExceptLast)
-    return rows.map((r, i) => ({ ...r, sharePct: pcts[i], amount: amts[i] }))
-  }
-
+  // Sale handlers — auto-adjust agencies when sale changes
   const addSale = (u: UserSnap) => {
     if (current.salespeople.some(p => p.userId === u.id)) return
+    const salePool = round2(100 - sumAgyPct)
     const next = [...current.salespeople, { userId: u.id, username: u.username, fullName: u.full_name ?? null, sharePct: 0, amount: 0 }]
-    updateCurrent({ salespeople: redistribute(next, itemTotal) })
+    updateCurrent({ salespeople: splitPool(next, salePool, itemTotal) })
   }
   const removeSale = (userId: string | null) => {
-    updateCurrent({ salespeople: redistribute(current.salespeople.filter(p => p.userId !== userId), itemTotal) })
+    const filtered = current.salespeople.filter(p => p.userId !== userId)
+    const salePool = round2(100 - sumAgyPct)
+    updateCurrent({ salespeople: splitPool(filtered, salePool, itemTotal) })
   }
   const updateSalePct = (userId: string | null, val: string) => {
     const n = parseFloat(val)
     if (isNaN(n) || n < 0) return
-    updateCurrent({ salespeople: current.salespeople.map(p => p.userId === userId ? { ...p, sharePct: n, amount: round4(itemTotal * n / 100) } : p) })
+    const updatedSales = current.salespeople.map(p => p.userId === userId ? { ...p, sharePct: n, amount: round4(itemTotal * n / 100) } : p)
+    const totalSale = updatedSales.reduce((s, p) => s + p.sharePct, 0)
+    const agyPool = Math.max(0, round2(100 - totalSale))
+    const adjustedAgencies = current.agencies.length > 0 ? splitPool(current.agencies, agyPool, itemTotal) : current.agencies
+    setByItem(prev => ({ ...prev, [activeItem]: { salespeople: updatedSales, agencies: adjustedAgencies } }))
   }
   const updateSaleAmt = (userId: string | null, val: string) => {
     const n = parseFloat(val)
     if (isNaN(n) || n < 0) return
     const pct = itemTotal > 0 ? round2(n / itemTotal * 100) : 0
-    updateCurrent({ salespeople: current.salespeople.map(p => p.userId === userId ? { ...p, amount: round4(n), sharePct: pct } : p) })
+    const updatedSales = current.salespeople.map(p => p.userId === userId ? { ...p, amount: round4(n), sharePct: pct } : p)
+    const totalSale = updatedSales.reduce((s, p) => s + p.sharePct, 0)
+    const agyPool = Math.max(0, round2(100 - totalSale))
+    const adjustedAgencies = current.agencies.length > 0 ? splitPool(current.agencies, agyPool, itemTotal) : current.agencies
+    setByItem(prev => ({ ...prev, [activeItem]: { salespeople: updatedSales, agencies: adjustedAgencies } }))
   }
 
+  // Agency handlers — auto-adjust salespeople when agency changes
   const addAgency = (a: Agency) => {
     if (current.agencies.some(x => x.agencyId === a.id)) return
+    const agyPool = round2(100 - sumSalePct)
     const next = [...current.agencies, { agencyId: a.id, agencyName: `${a.first_name} ${a.last_name}`, agencyCode: a.agency_code, sharePct: 0, amount: 0 }]
-    updateCurrent({ agencies: redistribute(next, itemTotal) })
+    updateCurrent({ agencies: splitPool(next, agyPool, itemTotal) })
   }
   const removeAgency = (agencyId: string) => {
-    updateCurrent({ agencies: redistribute(current.agencies.filter(x => x.agencyId !== agencyId), itemTotal) })
+    const filtered = current.agencies.filter(x => x.agencyId !== agencyId)
+    const agyPool = round2(100 - sumSalePct)
+    updateCurrent({ agencies: splitPool(filtered, agyPool, itemTotal) })
   }
-  // Distribute `pool` percent equally among sale rows using LRM, recompute amounts.
-  function splitPoolToSales(rows: SalespersonEntry[], pool: number, lineTotal: number): SalespersonEntry[] {
-    if (rows.length === 0) return rows
-    const poolClamped = Math.max(0, Math.min(100, pool))
-    const base = Math.floor(poolClamped / rows.length * 100) / 100
-    const pcts = Array(rows.length).fill(base) as number[]
-    const remainder = round2(poolClamped - round2(base * rows.length))
-    pcts[pcts.length - 1] = round2(pcts[pcts.length - 1] + remainder)
-    return rows.map((r, i) => ({ ...r, sharePct: pcts[i], amount: round4(lineTotal * pcts[i] / 100) }))
-  }
-
   const updateAgencyPct = (agencyId: string, val: string) => {
     const n = Math.min(100, Math.max(0, parseFloat(val) || 0))
     const updatedAgencies = current.agencies.map(x => x.agencyId === agencyId ? { ...x, sharePct: n, amount: round4(itemTotal * n / 100) } : x)
     const totalAgy = updatedAgencies.reduce((s, a) => s + a.sharePct, 0)
     const salePool = Math.max(0, round2(100 - totalAgy))
-    const adjustedSales = current.salespeople.length > 0 ? splitPoolToSales(current.salespeople, salePool, itemTotal) : current.salespeople
-    setByItem(prev => ({ ...prev, [activeItem]: { ...current, agencies: updatedAgencies, salespeople: adjustedSales } }))
+    const adjustedSales = current.salespeople.length > 0 ? splitPool(current.salespeople, salePool, itemTotal) : current.salespeople
+    setByItem(prev => ({ ...prev, [activeItem]: { salespeople: adjustedSales, agencies: updatedAgencies } }))
   }
   const updateAgencyAmt = (agencyId: string, val: string) => {
     const n = Math.max(0, parseFloat(val) || 0)
@@ -163,8 +161,8 @@ export default function SalesAgencyModal({
     const updatedAgencies = current.agencies.map(x => x.agencyId === agencyId ? { ...x, amount: round4(itemTotal * pct / 100), sharePct: pct } : x)
     const totalAgy = updatedAgencies.reduce((s, a) => s + a.sharePct, 0)
     const salePool = Math.max(0, round2(100 - totalAgy))
-    const adjustedSales = current.salespeople.length > 0 ? splitPoolToSales(current.salespeople, salePool, itemTotal) : current.salespeople
-    setByItem(prev => ({ ...prev, [activeItem]: { ...current, agencies: updatedAgencies, salespeople: adjustedSales } }))
+    const adjustedSales = current.salespeople.length > 0 ? splitPool(current.salespeople, salePool, itemTotal) : current.salespeople
+    setByItem(prev => ({ ...prev, [activeItem]: { salespeople: adjustedSales, agencies: updatedAgencies } }))
   }
 
   const handleApply = () => {
@@ -174,14 +172,17 @@ export default function SalesAgencyModal({
       const a = byItem[item.sku.id] ?? defaultAssignment(itemTotalOf(item.sku.id))
       const sp = a.salespeople.reduce((s, p) => s + p.sharePct, 0)
       const ap = a.agencies.reduce((s, p) => s + p.sharePct, 0)
-      if (a.salespeople.length > 0 && Math.abs(sp - 100) > 0.01) partials.push(`${item.sku.name} (เซลล์ ${sp.toFixed(2)}%)`)
-      if (a.agencies.length > 0 && Math.abs(ap - 100) > 0.01) partials.push(`${item.sku.name} (Agency ${ap.toFixed(2)}%)`)
+      const combined = round2(sp + ap)
+      if ((a.salespeople.length > 0 || a.agencies.length > 0) && combined < 100 - 0.01) {
+        partials.push(`${item.sku.name} (รวม ${combined.toFixed(2)}%)`)
+      }
     })
     if (partials.length > 0) {
       const ok = window.confirm(`รายการต่อไปนี้ไม่ครบ 100%:\n\n${partials.join('\n')}\n\nต้องการบันทึกแบบบางส่วน?`)
       if (!ok) return
     }
-    onApply(byItem); onClose()
+    onApply(byItem)
+    onClose()
   }
 
   const availableUsers = users.filter(
@@ -197,6 +198,7 @@ export default function SalesAgencyModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col" style={{ maxHeight: '90vh' }}>
+        {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b flex-shrink-0">
           <div className="flex items-center gap-2">
             <UserCheck size={18} className="text-amber-600" />
@@ -214,6 +216,27 @@ export default function SalesAgencyModal({
           </div>
         </div>
 
+        {/* Combined allocation bar — Sale% + Agency% must total ≤ 100% */}
+        <div className={`px-5 py-2 border-b flex-shrink-0 flex items-center gap-3 ${overCombined ? 'bg-red-50' : 'bg-gray-50'}`}>
+          <div className="flex-1 flex items-center gap-2 text-[11px]">
+            <span className="text-indigo-600 font-semibold">เซลล์ {sumSalePct.toFixed(0)}%</span>
+            <span className="text-gray-400">+</span>
+            <span className="text-amber-600 font-semibold">Agency {sumAgyPct.toFixed(0)}%</span>
+            <span className="text-gray-400">=</span>
+            <span className={`font-bold ${overCombined ? 'text-red-600' : combinedPct >= 100 - 0.01 ? 'text-emerald-600' : 'text-gray-600'}`}>
+              {combinedPct.toFixed(0)}% / 100%
+            </span>
+            {overCombined && <span className="text-red-500 text-[10px] font-semibold">เกิน!</span>}
+          </div>
+          <div className="w-24 h-2 bg-gray-200 rounded-full overflow-hidden flex-shrink-0">
+            <div className="h-full flex">
+              <div className="h-full bg-indigo-400 transition-all" style={{ width: `${Math.min(100, sumSalePct)}%` }} />
+              <div className="h-full bg-amber-400 transition-all" style={{ width: `${Math.min(100 - Math.min(100, sumSalePct), sumAgyPct)}%` }} />
+            </div>
+          </div>
+        </div>
+
+        {/* Item tabs */}
         <div className="flex overflow-x-auto border-b flex-shrink-0 bg-gray-50">
           {cart.map(item => {
             const a = byItem[item.sku.id] ?? defaultAssignment(itemTotalOf(item.sku.id))
@@ -233,13 +256,14 @@ export default function SalesAgencyModal({
           })}
         </div>
 
+        {/* Sale / Agency tabs */}
         <div className="flex border-b flex-shrink-0">
           <button onClick={() => setActiveSaleTab('sale')}
             className={`flex-1 py-2 text-xs font-semibold border-b-2 transition-colors ${
               activeSaleTab === 'sale' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500'
             }`}>
             Sale ผู้ขาย {current.salespeople.length > 0 && (
-              <span className={`ml-1 text-[10px] rounded-full px-1.5 ${overSale ? 'bg-red-100 text-red-600' : 'bg-indigo-100 text-indigo-700'}`}>
+              <span className={`ml-1 text-[10px] rounded-full px-1.5 ${overCombined ? 'bg-red-100 text-red-600' : 'bg-indigo-100 text-indigo-700'}`}>
                 {sumSalePct.toFixed(0)}%
               </span>
             )}
@@ -249,7 +273,7 @@ export default function SalesAgencyModal({
               activeSaleTab === 'agency' ? 'border-amber-500 text-amber-600' : 'border-transparent text-gray-500'
             }`}>
             Agency {current.agencies.length > 0 && (
-              <span className={`ml-1 text-[10px] rounded-full px-1.5 ${overAgy ? 'bg-red-100 text-red-600' : 'bg-amber-100 text-amber-700'}`}>
+              <span className={`ml-1 text-[10px] rounded-full px-1.5 ${overCombined ? 'bg-red-100 text-red-600' : 'bg-amber-100 text-amber-700'}`}>
                 {sumAgyPct.toFixed(0)}%
               </span>
             )}
@@ -263,7 +287,7 @@ export default function SalesAgencyModal({
                 <div className="px-4 py-2 bg-indigo-50 border-b flex-shrink-0 flex items-center gap-2">
                   <span className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">Selected</span>
                   {current.salespeople.length > 0 && (
-                    <span className={`text-xs font-bold ${overSale ? 'text-red-500' : 'text-indigo-600'}`}>
+                    <span className={`text-xs font-bold ${overCombined ? 'text-red-500' : 'text-indigo-600'}`}>
                       {sumSalePct.toFixed(2)}% · {sumSaleAmt.toFixed(2)} ฿
                     </span>
                   )}
@@ -298,8 +322,8 @@ export default function SalesAgencyModal({
                     </div>
                   ))}
                 </div>
-                {overSale && (
-                  <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">เกินยอดรายการ ({sumSaleAmt.toFixed(2)} / {itemTotal.toFixed(2)})</p>
+                {overCombined && (
+                  <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">รวมเกิน 100% (เซลล์+Agency = {combinedPct.toFixed(2)}%)</p>
                 )}
               </div>
               <div className="w-1/2 flex flex-col">
@@ -334,7 +358,7 @@ export default function SalesAgencyModal({
                 <div className="px-4 py-2 bg-amber-50 border-b flex-shrink-0 flex items-center gap-2">
                   <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">Selected</span>
                   {current.agencies.length > 0 && (
-                    <span className={`text-xs font-bold ${overAgy ? 'text-red-500' : 'text-amber-600'}`}>
+                    <span className={`text-xs font-bold ${overCombined ? 'text-red-500' : 'text-amber-600'}`}>
                       {sumAgyPct.toFixed(2)}% · {sumAgyAmt.toFixed(2)} ฿
                     </span>
                   )}
@@ -369,8 +393,8 @@ export default function SalesAgencyModal({
                     </div>
                   ))}
                 </div>
-                {overAgy && (
-                  <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">เกินยอดรายการ ({sumAgyAmt.toFixed(2)} / {itemTotal.toFixed(2)})</p>
+                {overCombined && (
+                  <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">รวมเกิน 100% (เซลล์+Agency = {combinedPct.toFixed(2)}%)</p>
                 )}
               </div>
               <div className="w-1/2 flex flex-col">

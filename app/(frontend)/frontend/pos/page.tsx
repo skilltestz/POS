@@ -137,7 +137,7 @@ export default function PosPage() {
       sb.from('users').select('id, username, full_name').order('username'),
       sb.from('user_permissions').select('user_id').eq('feature', 'frontend_pos').eq('granted', true),
       sb.from('user_permissions').select('user_id'),
-      sb.from('bundles').select('id, code, name, price, category_id').eq('is_active', true).order('code'),
+      sb.from('bundles').select('id, code, name, price, price_type, price_max, category_id').eq('is_active', true).order('code'),
     ]).then(([{ data: s }, { data: c }, { data: g }, { data: t }, { data: b }, { data: st }, { data: pc }, { data: ct }, { data: ag }, { data: us }, { data: posPerm }, { data: anyPerm }, { data: bdl }]) => {
       const liveSkus = ((s ?? []) as SkuRow[]).filter(isLive)
       const bundleSkus = ((bdl ?? []) as unknown as BundleRaw[]).map(bundleToSkuRow)
@@ -324,8 +324,7 @@ export default function PosPage() {
     const txNo = await generateTxNo(sb, selectedBranch.code)
     const allComplimentary = paymentLines.every(l => l.isComplimentary)
     const contractNo = await generateContractNo(sb, selectedBranch.code, allComplimentary)
-    const payMethod = paymentLines.every(l => l.isComplimentary) ? 'complimentary'
-      : paymentLines.length === 1 ? paymentLines[0].channelType : 'mixed'
+    const payMethod = allComplimentary ? 'complimentary' : paymentLines.length === 1 ? paymentLines[0].channelType : 'mixed'
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data: tx, error: txErr } = await (sb as any).from('transactions').insert({
       transaction_no: txNo, contract_no: contractNo,
@@ -334,13 +333,33 @@ export default function PosPage() {
       seller_id: txSellerId ?? userId, seller_name: txSellerName || username,
       subtotal, discount, total,
       payment_method: payMethod,
-      notes: notes.trim() || null, status: 'pending_approval',
+      notes: notes.trim() || null, status: 'approval_pending',
     }).select().single()
     if (txErr || !tx) { handleDbError(txErr ?? 'บันทึกไม่สำเร็จ', 'บันทึก Transaction'); setError(txErr?.message ?? 'บันทึกไม่สำเร็จ'); setSaving(false); return }
 
-    // Items — pro-rate discount by line subtotal, then split net into cash/deposit.
     const r4 = (n: number) => Math.round(n * 10000) / 10000
     const round6 = (n: number) => Math.round(n * 1e6) / 1e6
+
+    // Fetch bundle items for all bundle cart items (needed to breakout into individual rows)
+    type BundleSku = { service_id: string; name: string; display_name: string | null; unit: string | null; sku_kind: string; sku_categories: { name: string } | null; sku_groups: { name: string } | null; sku_types: { name: string } | null }
+    type BundleFetchRow = { sku_id: string; qty: number; face_value: number; skus: BundleSku | null }
+    const bundleItemsMap = new Map<string, BundleFetchRow[]>()
+    for (const ci of cart.filter(i => i.sku.sku_kind === 'bundle')) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data: bItems } = await (sb as any)
+        .from('bundle_items')
+        .select('sku_id, qty, face_value, skus(service_id, name, display_name, unit, sku_kind, sku_categories(name), sku_groups(name), sku_types(name))')
+        .eq('bundle_id', ci.sku.id)
+      bundleItemsMap.set(ci.sku.id, (bItems ?? []) as BundleFetchRow[])
+    }
+
+    // Cash ratio = (cash + credit + transfer) / net total; wallet = deposit side
+    const cashChannelTotal = paymentLines
+      .filter(l => !l.isComplimentary && ['cash', 'credit', 'transfer'].includes(l.channelType))
+      .reduce((s, l) => s + l.amount, 0)
+    const cashRatio = (allComplimentary || total <= 0) ? 0 : round6(cashChannelTotal / total)
+
+    // Discount distribution: weighted by line subtotal across cart items
     const lineSubtotals = cart.map(i => i.unitPrice * i.qty)
     const discountAmts = lineSubtotals.map(ls => subtotal > 0 ? r4(discount * ls / subtotal) : 0)
     if (cart.length > 0 && discount > 0) {
@@ -348,50 +367,148 @@ export default function PosPage() {
       discountAmts[discountAmts.length - 1] = r4(discount - sumExceptLast)
     }
     const netAmts = lineSubtotals.map((ls, idx) => r4(ls - discountAmts[idx]))
-    // Cash ratio from bill: cash/credit/transfer share of total. Comp whole bill → 0.
-    const cashTotal = paymentLines
-      .filter(l => !l.isComplimentary && ['cash', 'credit', 'transfer'].includes(l.channelType))
-      .reduce((s, l) => s + l.amount, 0)
-    const cashRatio = (allComplimentary || total <= 0) ? 0 : round6(cashTotal / total)
-    const payCash = netAmts.map(n => allComplimentary ? 0 : r4(cashRatio * n))
-    const payDeposit = netAmts.map((n, idx) => allComplimentary ? 0 : r4(n - payCash[idx]))
+
+    // Build flat item list: non-bundle = 1 row each; bundle = 1 row per bundle_item
+    interface FlatRow {
+      cartSkuId: string
+      skuId: string | null
+      serviceId: string
+      skuName: string
+      displayName: string | null
+      unit: string | null
+      skuKind: string
+      unitPrice: number
+      qty: number
+      lineSubtotal: number
+      itemDiscount: number
+      netAmount: number
+      paymentCash: number
+      paymentDeposit: number
+      bundleId: string | null
+      bundleCode: string | null
+      categoryName: string | null
+      groupName: string | null
+      typeName: string | null
+      staff: CartItem['staff']
+    }
+    const flatRows: FlatRow[] = []
+
+    cart.forEach((item, idx) => {
+      const itemDiscount = discountAmts[idx]
+      const itemNet = netAmts[idx]
+
+      if (item.sku.sku_kind === 'bundle') {
+        const bItems = bundleItemsMap.get(item.sku.id) ?? []
+        if (bItems.length === 0) {
+          // Bundle not configured — save as single row with bundle_code
+          const pc = allComplimentary ? 0 : r4(cashRatio * itemNet)
+          flatRows.push({ cartSkuId: item.sku.id, skuId: item.sku.id, serviceId: item.sku.service_id, skuName: item.sku.name, displayName: item.sku.display_name ?? null, unit: item.sku.unit ?? null, skuKind: 'bundle', unitPrice: item.unitPrice, qty: item.qty, lineSubtotal: lineSubtotals[idx], itemDiscount, netAmount: itemNet, paymentCash: pc, paymentDeposit: r4(itemNet - pc), bundleId: item.sku.id, bundleCode: item.sku.service_id, categoryName: null, groupName: null, typeName: null, staff: item.staff })
+          return
+        }
+        // Distribute bundle's discount+net proportionally by face_value
+        const faceTotal = bItems.reduce((s, bi) => s + bi.face_value, 0) || 1
+        let usedDiscount = 0
+        let usedNet = 0
+        bItems.forEach((bi, biIdx) => {
+          const isLast = biIdx === bItems.length - 1
+          const biLineSub = r4(bi.face_value * item.qty)
+          const biDiscount = isLast ? r4(itemDiscount - usedDiscount) : r4(itemDiscount * bi.face_value / faceTotal)
+          const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * bi.face_value / faceTotal)
+          if (!isLast) { usedDiscount = r4(usedDiscount + biDiscount); usedNet = r4(usedNet + biNet) }
+          const pc = allComplimentary ? 0 : r4(cashRatio * biNet)
+          flatRows.push({
+            cartSkuId: item.sku.id,
+            skuId: bi.sku_id,
+            serviceId: bi.skus?.service_id ?? '',
+            skuName: bi.skus?.name ?? '',
+            displayName: bi.skus?.display_name ?? null,
+            unit: bi.skus?.unit ?? null,
+            skuKind: bi.skus?.sku_kind ?? 'service',
+            unitPrice: r4(bi.face_value),
+            qty: bi.qty * item.qty,
+            lineSubtotal: biLineSub,
+            itemDiscount: biDiscount,
+            netAmount: biNet,
+            paymentCash: pc,
+            paymentDeposit: r4(biNet - pc),
+            bundleId: item.sku.id,
+            bundleCode: item.sku.service_id,
+            categoryName: bi.skus?.sku_categories?.name ?? null,
+            groupName: bi.skus?.sku_groups?.name ?? null,
+            typeName: bi.skus?.sku_types?.name ?? null,
+            staff: item.staff,
+          })
+        })
+      } else {
+        const pc = allComplimentary ? 0 : r4(cashRatio * itemNet)
+        flatRows.push({
+          cartSkuId: item.sku.id,
+          skuId: item.sku.id,
+          serviceId: item.sku.service_id,
+          skuName: item.sku.name,
+          displayName: item.sku.display_name ?? null,
+          unit: item.sku.unit ?? null,
+          skuKind: item.sku.sku_kind,
+          unitPrice: item.unitPrice,
+          qty: item.qty,
+          lineSubtotal: lineSubtotals[idx],
+          itemDiscount,
+          netAmount: itemNet,
+          paymentCash: pc,
+          paymentDeposit: r4(itemNet - pc),
+          bundleId: null,
+          bundleCode: null,
+          categoryName: item.sku.sku_categories?.name ?? null,
+          groupName: item.sku.sku_groups?.name ?? null,
+          typeName: item.sku.sku_types?.name ?? null,
+          staff: item.staff,
+        })
+      }
+    })
 
     const { data: insertedItems, error: itemErr } = await sb.from('transaction_items').insert(
-      cart.map((i, idx) => {
-        const ls = lineSubtotals[idx]
-        return { transaction_id: tx.id, sku_id: i.sku.id, service_id: i.sku.service_id, sku_name: i.sku.name, display_name: i.sku.display_name, unit: i.sku.unit, sku_kind: i.sku.sku_kind, unit_price: i.unitPrice, qty: i.qty, subtotal: ls, item_discount: discountAmts[idx], net_amount: netAmts[idx], payment_cash: payCash[idx], payment_deposit: payDeposit[idx] }
-      })
+      flatRows.map(fr => ({
+        transaction_id: tx.id,
+        sku_id: fr.skuId,
+        service_id: fr.serviceId,
+        sku_name: fr.skuName,
+        display_name: fr.displayName,
+        unit: fr.unit,
+        sku_kind: fr.skuKind,
+        unit_price: fr.unitPrice,
+        qty: fr.qty,
+        subtotal: fr.lineSubtotal,
+        item_discount: fr.itemDiscount,
+        net_amount: fr.netAmount,
+        payment_cash: fr.paymentCash,
+        payment_deposit: fr.paymentDeposit,
+        cash_ratio: cashRatio,
+        bundle_id: fr.bundleId,
+        bundle_code: fr.bundleCode,
+        category_name: fr.categoryName,
+        group_name: fr.groupName,
+        type_name: fr.typeName,
+      }))
     ).select('id')
     if (itemErr) { handleDbError(itemErr, 'บันทึก Items'); setError(itemErr.message); setSaving(false); return }
 
-    // Item staff — always recompute amount_thb from line subtotal × share_pct,
-    // last entry per (item,role) absorbs rounding remainder so SUM exactly = subtotal.
+    // Item staff — amount_thb = net_amount × share_pct; last per (item,role) absorbs rounding
     const staffRows: { transaction_item_id: string; role: string; staff_id: string | null; agency_id: string | null; staff_name: string; share_pct: number; amount_thb: number }[] = []
-    cart.forEach((item, idx) => {
+    flatRows.forEach((fr, idx) => {
       const itemId = insertedItems?.[idx]?.id
       if (!itemId) return
-      const lineTotal = item.unitPrice * item.qty
-      const eligible = item.staff.filter(s => s.staffId || s.staffName || s.agencyId)
-      // Group by role for rounding-remainder allocation
+      const eligible = fr.staff.filter(s => s.staffId || s.staffName || s.agencyId)
       const byRole = new Map<string, typeof eligible>()
       eligible.forEach(s => { const a = byRole.get(s.role) ?? []; a.push(s); byRole.set(s.role, a) })
       byRole.forEach(group => {
         const sumPct = group.reduce((sum, s) => sum + s.sharePct, 0)
-        const amts = group.map(s => r4(lineTotal * s.sharePct / 100))
+        const amts = group.map(s => r4(fr.netAmount * s.sharePct / 100))
         if (Math.abs(sumPct - 100) < 0.01 && group.length > 0) {
           const sumExceptLast = amts.slice(0, -1).reduce((a, b) => a + b, 0)
-          amts[amts.length - 1] = r4(lineTotal - sumExceptLast)
+          amts[amts.length - 1] = r4(fr.netAmount - sumExceptLast)
         }
         group.forEach((s, i) => {
-          staffRows.push({
-            transaction_item_id: itemId,
-            role: s.role,
-            staff_id: s.staffId ?? null,
-            agency_id: s.agencyId ?? null,
-            staff_name: s.staffName,
-            share_pct: s.sharePct,
-            amount_thb: amts[i],
-          })
+          staffRows.push({ transaction_item_id: itemId, role: s.role, staff_id: s.staffId ?? null, agency_id: s.agencyId ?? null, staff_name: s.staffName, share_pct: s.sharePct, amount_thb: amts[i] })
         })
       })
     })
@@ -652,7 +769,7 @@ export default function PosPage() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <button onClick={() => updateQty(item.sku.id, item.qty - 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
-                        <input type="number" min={1} value={item.qty} onChange={e => updateQty(item.sku.id, parseInt(e.target.value) || 1)} onFocus={e => e.currentTarget.select()} className="w-10 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+                        <input type="number" min={1} value={item.qty} onChange={e => updateQty(item.sku.id, parseInt(e.target.value) || 1)} onFocus={e => e.currentTarget.select()} onClick={e => (e.target as HTMLInputElement).select()} className="w-14 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-400" />
                         <button onClick={() => updateQty(item.sku.id, item.qty + 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
                       </div>
                       <p className="text-sm font-bold text-gray-900">฿{fmt(item.unitPrice * item.qty)}</p>
@@ -708,7 +825,7 @@ export default function PosPage() {
 }
 
 // ── Bundle Detail Modal ───────────────────────────────────────────────────────
-type BundleItem = { id: string; qty: number; face_value: number; skus: { name: string; internal_id: string; price: number } | null }
+type BundleItem = { id: string; qty: number; face_value: number; skus: { name: string; service_id: string; price: number } | null }
 
 function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () => void; onAdd: (sku: SkuRow) => void }) {
   const [items, setItems] = useState<BundleItem[]>([])
@@ -720,7 +837,7 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data } = await (sb as any)
         .from('bundle_items')
-        .select('id, qty, face_value, skus(name, internal_id, price)')
+        .select('id, qty, face_value, skus(name, service_id, price)')
         .eq('bundle_id', sku.id)
         .order('id')
       setItems(data ?? [])
@@ -757,13 +874,13 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
                   <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase">รหัส</th>
                   <th className="px-4 py-2.5 text-left text-xs font-semibold text-gray-500 uppercase">ชื่อบริการ</th>
                   <th className="px-4 py-2.5 text-center text-xs font-semibold text-gray-500 uppercase">qty</th>
-                  <th className="px-4 py-2.5 text-right text-xs font-semibold text-gray-500 uppercase">face_value</th>
+                  <th className="px-4 py-2.5 text-right text-xs font-semibold text-gray-500 uppercase">ราคา/หน่วย</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {items.map(item => (
                   <tr key={item.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{item.skus?.internal_id ?? '—'}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{item.skus?.service_id ?? '—'}</td>
                     <td className="px-4 py-2.5 text-gray-900">{item.skus?.name ?? '—'}</td>
                     <td className="px-4 py-2.5 text-center text-gray-700">{item.qty}</td>
                     <td className="px-4 py-2.5 text-right text-gray-700 tabular-nums">฿{fmtPrice(item.face_value)}</td>
