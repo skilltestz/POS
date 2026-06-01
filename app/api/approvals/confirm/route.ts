@@ -71,31 +71,12 @@ export async function POST(request: NextRequest) {
   const txData = tx as unknown as TxData
   const branchCode = txData.branches?.code ?? 'XX'
 
-  // Build weighted discount share map (pro-rate tx.discount by item net)
-  const txDiscount = txData.discount ?? 0
   const allItems = txData.transaction_items ?? []
-  const shareMap = new Map<string, number>()
-  if (txDiscount > 0 && allItems.length > 0) {
-    const totalNet = allItems.reduce((s, i) => s + (i.net_amount > 0 ? i.net_amount : i.subtotal), 0)
-    if (totalNet > 0) {
-      let allocated = 0
-      let maxNet = -1; let maxId = ''
-      for (const i of allItems) {
-        const net = i.net_amount > 0 ? i.net_amount : i.subtotal
-        const share = Math.round(txDiscount * (net / totalNet) * 100) / 100
-        shareMap.set(i.id, share)
-        allocated += share
-        if (net > maxNet) { maxNet = net; maxId = i.id }
-      }
-      const remainder = Math.round((txDiscount - allocated) * 100) / 100
-      if (remainder !== 0 && maxId) shareMap.set(maxId, (shareMap.get(maxId) ?? 0) + remainder)
-    }
-  }
+  // unit_value = net_amount / qty — net_amount already reflects discount allocation per item
   const getUnitValue = (item: TxItem): number => {
     const net = item.net_amount > 0 ? item.net_amount : item.subtotal
-    const adjusted = net - (shareMap.get(item.id) ?? 0)
     const qty = item.qty > 0 ? item.qty : 1
-    return adjusted > 0 ? adjusted / qty : item.unit_price
+    return net / qty
   }
 
   // Determine receipt prefix from payments
