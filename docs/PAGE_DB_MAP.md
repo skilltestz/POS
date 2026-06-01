@@ -1,371 +1,74 @@
-# Page → Database Mapping
-Updated: 2026-05-25 (rev 3)
+# Clinic-CRM — Page → DB Table Map
+Updated: 2026-06-01
+Format: PAGE PATH | PERMISSION REQUIRED | READ TABLES | WRITE TABLES
 
-แต่ละหน้าอ่าน/เขียน table อะไรบ้างใน Supabase
+## Auth
+app/(auth)/login/page.tsx                          | —                                 | —                                              | user_login_logs, users(last_login_at)
+app/(auth)/select-portal/page.tsx                  | —                                 | user_permissions                               | —
 
----
+## Backend — Core
+app/(backend)/backend/approvals/page.tsx           | backend_approvals                 | transactions, transaction_payments, transaction_items, transaction_branches, transaction_consult, transaction_item_staff, branches, members, users, user_permissions | transactions(status,invoice_no,receipt_no), service_balance, deposit_wallets, deposit_transactions
+app/(backend)/backend/branches/page.tsx            | backend_branches                  | branches, users                                | branches
+app/(backend)/backend/users/page.tsx               | backend_users                     | users, user_permissions                        | user_permissions
 
-## Frontend (หน้าใช้งานสำหรับพนักงาน)
+## Backend — Sales Staff
+app/(backend)/backend/sales-staff/usermanagement/page.tsx | backend_sales_staff        | branches, users [API→users,user_permissions,user_change_logs] | [API→users,user_permissions,user_change_logs]
+app/(backend)/backend/sales-staff/userrole/page.tsx       | backend_sales_staff        | roles, dashboards, role_dashboards, users      | roles, role_dashboards, users(role_id)
 
-### `/frontend` — Dashboard
-| Action | Table | Note |
-|--------|-------|------|
-| โหลด branches | `branches` (r) | via BranchProvider |
-| โหลด user default branch | `users` (r) | via BranchProvider |
+## Backend — SKU
+app/(backend)/backend/skus/[kind]/page.tsx               | backend_sku_{service|product|amount} | skus, sku_categories, sku_groups, sku_types, service_tasks, service_task_groups, sku_service_tasks | sku_service_tasks
+app/(backend)/backend/skus/[kind]/new/page.tsx            | backend_sku_{service|product|amount} | sku_categories, sku_groups, sku_types, sku_units | skus
+app/(backend)/backend/skus/[kind]/categories/page.tsx     | backend_sku_{service|product|amount} | sku_categories                                  | sku_categories
+app/(backend)/backend/skus/[kind]/groups/page.tsx         | backend_sku_{service|product|amount} | sku_groups, sku_categories                      | sku_groups
+app/(backend)/backend/skus/[kind]/types/page.tsx          | backend_sku_{service|product|amount} | sku_types, sku_categories, sku_groups           | sku_types
+app/(backend)/backend/skus/[kind]/units/page.tsx          | backend_sku_{service|product|amount} | sku_units                                       | sku_units
+app/(backend)/backend/skus/service/task-groups/page.tsx   | backend_sku_service                  | service_task_groups                             | service_task_groups
+app/(backend)/backend/skus/service/tasks/page.tsx         | backend_sku_service                  | service_tasks, service_task_groups              | service_tasks
 
----
+## Backend — Bundle
+app/(backend)/backend/bundle/page.tsx                     | backend_bundle         | bundles, bundle_categories, bundle_groups, bundle_types, bundle_items, skus | bundle_items, bundles
+app/(backend)/backend/bundle/categories/page.tsx          | backend_bundle         | bundle_categories                               | bundle_categories
+app/(backend)/backend/bundle/groups/page.tsx              | backend_bundle         | bundle_groups, bundle_categories                | bundle_groups
+app/(backend)/backend/bundle/types/page.tsx               | backend_bundle         | bundle_types, bundle_categories, bundle_groups  | bundle_types
 
-### `/frontend/members/new` — สร้างสมาชิกใหม่
-| Action | Table | Note |
-|--------|-------|------|
-| ตรวจซ้ำ member_code | `members` (r) | |
-| สร้างสมาชิก | `members` (w) | INSERT |
-| โหลด prefix/nationality | `dropdown_configs` (r) | |
-| โหลด user info | `users` (r) | created_by |
+## Backend — Settings
+app/(backend)/backend/settings/clinic-staff/therapist/page.tsx | backend_pos_settings | clinic_staff                                  | clinic_staff
+app/(backend)/backend/settings/clinic-staff/doctor/page.tsx    | backend_pos_settings | clinic_staff                                  | clinic_staff
+app/(backend)/backend/settings/clinic-staff/agency/page.tsx    | backend_pos_settings | agencies                                      | agencies
+app/(backend)/backend/settings/complimentary-types/page.tsx    | backend_pos_settings | complimentary_types                           | complimentary_types
+app/(backend)/backend/settings/payment-channels/page.tsx       | backend_pos_settings | payment_channels                              | payment_channels
 
----
+## Backend — Reports
+app/(backend)/backend/reports/backoffice/branch-sale/page.tsx       | backend_report_backoffice        | transactions, transaction_items, transaction_branches | —
+app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | backend_report_backoffice        | transactions, transaction_item_staff          | —
+app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | backend_report_backoffice        | transactions, job_orders, job_order_item_tasks, job_order_items, service_balance, skus, clinic_staff, doctor_groups, doctor_group_category_rates, sku_categories | —
+app/(backend)/backend/reports/backoffice/daily-payment/page.tsx     | backend_report_backoffice        | transactions, transaction_payments            | —
+app/(backend)/backend/reports/special/customers/page.tsx            | backend_report_special_customers | members                                       | —
+app/(backend)/backend/reports/customize/page.tsx                    | backend_reports                  | (dynamic — user-defined)                      | —
 
-### `/frontend/customers` — ข้อมูลลูกค้า
-| Action | Table | Note |
-|--------|-------|------|
-| รายการสมาชิก | `members` (r) | search by name/code/phone |
-| แก้ไขสมาชิก | `members` (w) | UPDATE |
-| Log การแก้ไข | `customer_edit_logs` (w) | |
-| ดู editor name | `users` (r) | |
-
----
-
-### `/frontend/pos` — POS ขาย
-| Action | Table | Note |
-|--------|-------|------|
-| โหลด SKU | `skus` (r) | filter by kind/category/group/type |
-| โหลด categories | `sku_categories` (r) | |
-| โหลด groups | `sku_groups` (r) | |
-| โหลด types | `sku_types` (r) | |
-| โหลด branches | `branches` (r) | station branch + revenue split |
-| โหลด clinic staff | `clinic_staff` (r) | |
-| โหลด payment channels | `payment_channels` (r) | |
-| โหลด complimentary types | `complimentary_types` (r) | |
-| โหลด agencies | `agencies` (r) | |
-| โหลด user info | `users` (r) | default_branch_id, username |
-| โหลด permissions | `user_permissions` (r) | |
-| ค้นหาสมาชิก | `members` (r) | MemberPickerModal |
-| บันทึกบิล | `transactions` (w) | branch_id = station branch, status = pending_approval |
-| บันทึกรายการ | `transaction_items` (w) | |
-| บันทึก staff per item | `transaction_item_staff` (w) | |
-| บันทึกการชำระ | `transaction_payments` (w) | |
-| บันทึกแบ่งสาขา | `transaction_branches` (w) | revenue split |
-| บันทึก consult | `transaction_consult` (w) | if set |
-
-> **สำคัญ:** `transactions.branch_id` = station branch; `transaction_branches` = revenue branch (อาจต่างกัน)
-
----
-
-### `/frontend/opd` — OPD Visit
-| Action | Table | Note |
-|--------|-------|------|
-| ค้นหาสมาชิก | `members` (r) | |
-| โหลด confirmed TX | `transactions` (r) | status = confirmed |
-| โหลด TX items | `transaction_items` (r) | join |
-| สร้าง Visit | `opd_visits` (w) | INSERT |
-| Void Visit | `opd_visits` (w) | UPDATE status → void |
-| Link TX กับ Visit | `opd_visit_transactions` (w) | |
-| ดู visits | `opd_visits` (r) | |
-| ดู linked TX | `opd_visit_transactions` (r) | |
-| โหลด user info | `users` (r) | created_by_username |
-
----
-
-### `/frontend/job-orders` — Job Order
-| Action | Table | Note |
-|--------|-------|------|
-| โหลด branches | `branches` (r) | dropdown; default = user's default_branch_id |
-| ค้นหาสมาชิก | `members` (r) | |
-| โหลด service balance | `service_balance` (r) | qty_total - qty_used - qty_locked |
-| โหลด SKU names | `skus` (r) | join กับ service_balance |
-| โหลด therapists | `clinic_staff` (r) | role = therapist |
-| โหลด bundles | `bundles` (r) | |
-| โหลด pending JOs | `job_orders` (r) | via API |
-| สร้าง JO | `job_orders` (w) | POST /api/job-orders |
-| สร้าง JO items | `job_order_items` (w) | |
-| บันทึก therapists | `job_order_therapists` (w) | |
-| Lock service balance | `service_balance` (w) | qty_locked += qty |
-| Confirm JO | `job_orders` (w) | PATCH, status → confirmed |
-| Deduct service balance | `service_balance` (w) | qty_used += qty, qty_locked -= qty |
-| บันทึก commission tasks | `job_order_item_tasks` (w) | |
-| CommissionModal tasks | `sku_service_tasks` (r) | |
-| CommissionModal task details | `service_tasks` (r) | |
-
----
-
-## Backend (หน้า Admin/Manager)
-
-### `/backend/approvals` — อนุมัติบิล
-| Action | Table | Note |
-|--------|-------|------|
-| ดูบิล pending | `transactions` (r) | status = pending_approval |
-| ดูบิล confirmed | `transactions` (r) | filter by approved_at |
-| ดูบิล rejected | `transactions` (r) | filter by created_at |
-| Reject | `transactions` (w) | status → cancelled |
-| Approve | via `POST /api/approvals/confirm` | ดู API section |
-
----
-
-### `/backend/branches` — จัดการสาขา
-| Action | Table | Note |
-|--------|-------|------|
-| รายการสาขา | `branches` (r) | |
-| CRUD | `branches` (w) | |
-| โหลด created_by | `users` (r) | display only |
-
----
-
-### `/backend/sales-staff` — จัดการ Sales Staff
-| Action | Table | Note |
-|--------|-------|------|
-| รายการพนักงาน | `users` (r) | via API |
-| โหลด branches | `branches` (r) | dropdown |
-| CRUD | via `/api/admin/users` | |
-
----
-
-### `/backend/users` — จัดการสิทธิ์
-| Action | Table | Note |
-|--------|-------|------|
-| รายการ users | `users` (r) | |
-| โหลด permissions | `user_permissions` (r) | 0 rows = super-admin |
-| บันทึก permissions | `user_permissions` (w) | upsert ALL_FEATURES |
-
----
-
-### `/backend/reports/general/sales` — รายการขาย (ของฉัน)
-| Table | Note |
-|-------|------|
-| `transactions` (r) | filter by created_by + date range |
-| `transaction_items` (r) | join |
-| `transaction_payments` (r) | join |
-
-### `/backend/reports/general/daily` — ยอดขายรายวัน (สาขาของฉัน)
-| Table | Note |
-|-------|------|
-| `transactions` (r) | aggregate by date |
-| `users` (r) | current user's branch |
-
-### `/backend/reports/backoffice/summary` — สรุปรายสาขา
-| Table | Note |
-|-------|------|
-| `transactions` (r) | aggregate by branch |
-
-### `/backend/reports/backoffice/daily` — ยอดขายรายวัน (ทุกสาขา)
-| Table | Note |
-|-------|------|
-| `transactions` (r) | all branches |
-
-### `/backend/reports/backoffice/services` — ยอดขายรายบริการ
-| Table | Note |
-|-------|------|
-| `transaction_items` (r) | group by sku |
-| `transactions` (r) | join |
-| `skus` (r) | join |
-
-### `/backend/reports/backoffice/staffcommission` — ค่ามือ Staff (therapist)
-| Table | Note |
-|-------|------|
-| `job_order_item_tasks` (r) | WHERE staff_role = 'therapist' |
-| `job_orders` (r) | join |
-| `clinic_staff` (r) | join |
-| `service_tasks` (r) | join |
-| `job_order_items` (r) | join |
-| `service_balance` (r) | join |
-| `skus` (r) | join |
-
-### `/backend/reports/backoffice/doctordf` — DF แพทย์ (doctor)
-| Table | Note |
-|-------|------|
-| `job_order_item_tasks` (r) | WHERE staff_role = 'doctor' |
-| `job_orders` (r) | join |
-| `clinic_staff` (r) | join |
-| `service_tasks` (r) | join |
-| `job_order_items` (r) | join |
-| `service_balance` (r) | join |
-| `skus` (r) | join |
-
-### `/backend/reports/accounting/payments` — สรุปยอดชำระ
-| Table | Note |
-|-------|------|
-| `transactions` (r) | filter date/branch |
-| `transaction_payments` (r) | join |
-
-### `/backend/reports/special/customers` — ข้อมูลลูกค้า
-| Table | Note |
-|-------|------|
-| `members` (r) | export |
-
----
-
-### `/backend/skus/[kind]` — รายการ SKU
-| Action | Table | Note |
-|--------|-------|------|
-| รายการ SKU | `skus` (r) | |
-| โหลด lookups | `sku_categories`, `sku_groups`, `sku_types` (r) | |
-| TaskLinkPopup (service only) | `service_tasks`, `service_task_groups`, `sku_service_tasks` (r) | |
-| Link/Unlink task | `sku_service_tasks` (w) | INSERT / DELETE |
-
-### `/backend/skus/[kind]/new` — สร้าง/แก้ไข SKU
-| Action | Table |
-|--------|-------|
-| บันทึก | `skus` (w) |
-| โหลด lookups | `sku_categories`, `sku_groups`, `sku_types`, `sku_units` (r) |
-
-### `/backend/skus/[kind]/categories`
-| Action | Table |
-|--------|-------|
-| CRUD | `sku_categories` (r,w) |
-
-### `/backend/skus/[kind]/groups`
-| Action | Table |
-|--------|-------|
-| CRUD | `sku_groups` (r,w) |
-| Lookup | `sku_categories` (r) |
-
-### `/backend/skus/[kind]/types`
-| Action | Table |
-|--------|-------|
-| CRUD | `sku_types` (r,w) |
-| Lookup | `sku_categories`, `sku_groups` (r) |
-
-### `/backend/skus/[kind]/units`
-| Action | Table |
-|--------|-------|
-| CRUD | `sku_units` (r,w) |
-
-### `/backend/skus/service/task-groups` — กลุ่มงาน
-| Action | Table |
-|--------|-------|
-| CRUD | `service_task_groups` (r,w) |
-
-### `/backend/skus/service/tasks` — งาน
-| Action | Table |
-|--------|-------|
-| CRUD | `service_tasks` (r,w) |
-| Lookup groups | `service_task_groups` (r) |
-
----
-
-### `/backend/settings/clinic-staff/therapist`
-| Action | Table |
-|--------|-------|
-| CRUD | `clinic_staff` (r,w) WHERE role = therapist |
-
-### `/backend/settings/clinic-staff/doctor`
-| Action | Table |
-|--------|-------|
-| CRUD | `clinic_staff` (r,w) WHERE role = doctor |
-
-### `/backend/settings/clinic-staff/agency`
-| Action | Table |
-|--------|-------|
-| CRUD | `agencies` (r,w) |
-
-### `/backend/settings/complimentary-types`
-| Action | Table |
-|--------|-------|
-| CRUD | `complimentary_types` (r,w) |
-
-### `/backend/settings/payment-channels`
-| Action | Table |
-|--------|-------|
-| CRUD | `payment_channels` (r,w) |
-
----
+## Frontend
+app/(frontend)/frontend/pos/page.tsx                | frontend_pos           | skus, sku_categories, sku_groups, sku_types, branches, clinic_staff, payment_channels, complimentary_types, agencies, users, user_permissions, members | transactions, transaction_items, transaction_item_staff, transaction_branches, transaction_consult, transaction_payments
+app/(frontend)/frontend/job-orders/page.tsx         | frontend_job_order     | branches, users, clinic_staff, members, service_balance, bundles [API] | [API→job_orders, job_order_items, job_order_therapists, service_balance]
+app/(frontend)/frontend/opd/page.tsx                | frontend_opd           | members, transactions, opd_visits, opd_visit_transactions, users | opd_visits, opd_visit_transactions
+app/(frontend)/frontend/customers/page.tsx          | frontend_customers     | members, users                                 | members, customer_edit_logs
+app/(frontend)/frontend/members/new/page.tsx        | frontend_create_member | members, users, dropdown_configs               | members
 
 ## API Routes
+app/api/approvals/confirm/route.ts      | backend_approvals  | transactions, transaction_payments, transaction_items, users, bundle_items, deposit_wallets | transactions(status+invoice+receipt), service_balance, deposit_wallets, deposit_transactions
+app/api/job-orders/route.ts             | frontend_job_order | job_orders, job_order_items, service_balance, branches | job_orders, job_order_items, service_balance(qty_locked)
+app/api/job-orders/[id]/route.ts        | frontend_job_order | job_orders, job_order_items, job_order_item_tasks, service_balance | job_orders, job_order_item_tasks, service_balance
+app/api/admin/users/route.ts            | backend_sales_staff | users, user_permissions                       | users, user_permissions, user_change_logs [Supabase Auth]
+app/api/wallet/balance/route.ts         | (server-only)      | deposit_wallets                                | —
+app/api/auth/log-login/route.ts         | —                  | —                                              | user_login_logs, users
+app/api/auth/change-password/route.ts   | —                  | —                                              | [Supabase Auth only]
 
-### `POST /api/auth/log-login`
-| Table | Action |
-|-------|--------|
-| `user_login_logs` (w) | INSERT |
-| `users` (w) | UPDATE last_login_at |
-
-### `POST /api/auth/change-password`
-| Table | Action |
-|-------|--------|
-| Supabase Auth | update password (no custom tables) |
-
-### `GET/POST/PATCH/DELETE /api/admin/users`
-| Table | Action |
-|-------|--------|
-| `users` (r,w) | CRUD |
-| `user_permissions` (r,w) | sync features |
-| `user_change_logs` (w) | log field diffs on PATCH |
-
-### `POST /api/approvals/confirm`
-| Table | Action |
-|-------|--------|
-| `user_permissions` (r) | verify backend_approvals |
-| `transactions` (r,w) | fetch + update to confirmed |
-| `transaction_items` (r) | per-item processing |
-| `transaction_payments` (r) | verify totals |
-| `users` (r) | approved_by username |
-| `service_balance` (w) | INSERT for service items |
-| `bundle_items` (r) | expand bundles |
-| `deposit_wallets` (r,w) | upsert for deposit items |
-| `deposit_transactions` (w) | INSERT credit record |
-
-> **Discount pro-ration:** `transactions.discount` split proportionally by item `net_amount`; remainder assigned to highest-value item → affects `service_balance.unit_value`
-
-### `GET|POST /api/job-orders`
-| Table | Action |
-|-------|--------|
-| `user_permissions` (r) | auth check |
-| `job_orders` (r,w) | list / INSERT |
-| `job_order_items` (w) | INSERT |
-| `job_order_therapists` (w) | INSERT |
-| `service_balance` (r,w) | check qty + lock qty_locked |
-| `branches` (r) | branch code for JO number |
-
-### `GET|PATCH|DELETE /api/job-orders/[id]`
-| Table | Action |
-|-------|--------|
-| `user_permissions` (r) | auth check |
-| `job_orders` (r,w) | fetch / confirm / cancel |
-| `service_balance` (r,w) | deduct on confirm / release on cancel |
-| `job_order_item_tasks` (w) | INSERT commission records on confirm |
-
----
-
-## Key Rules & Notes
-
-### Transaction status flow
-```
-pending_approval → confirmed   (POST /api/approvals/confirm)
-pending_approval → cancelled   (Backend reject, direct DB update)
-```
-
-### Job Order status flow
-```
-pending → confirmed   (PATCH /api/job-orders/[id])
-pending → cancelled   (DELETE /api/job-orders/[id])
-```
-JO ค้างเกิน 24 ชม. = ไม่แสดงใน UI (ไม่ auto-delete ใน DB)
-
-### `transactions.branch_id` vs `transaction_branches`
-- `transactions.branch_id` = **station branch** (สาขาที่คีย์บิล)  
-- `transaction_branches` = **revenue branch(es)** (สาขารับรายได้, อาจต่างกัน)
-
-### `service_balance` สร้างเมื่อไหร่
-- สร้างตอน Approve TX เท่านั้น (POST /api/approvals/confirm)
-- เฉพาะ `sku_kind = 'service'`
-- `unit_value` = (net_amount − discount_share) / qty
-
-### `deposit_wallets` อัปเดตเมื่อไหร่
-- ตอน Approve TX ที่มี `sku_kind = 'deposit'`
-- `balance += ราคาขาย`
-
-### Super-admin bypass
-- `user_permissions` มี 0 rows = user ได้สิทธิ์ทั้งหมดอัตโนมัติ
-- ห้าม hard delete users — ใช้ `users.is_active = false` เท่านั้น
-
-### DEPRECATED pages (ควรลบ)
-- `app/(backend)/backend/reports/general/services/page.tsx`
-- `app/(backend)/backend/reports/backoffice/commission/page.tsx`
+## DB Schema Quick-ref (key columns)
+transactions        : id, transaction_no(CCBKKYYYYMM…), contract_no(CC/CP prefix), invoice_no, receipt_no, branch_id, member_id, subtotal, discount, total, payment_method, status(pending_approval|confirmed|cancelled), seller_id, created_by
+transaction_items   : id, transaction_id, sku_id, service_id, sku_name, display_name, sku_kind, unit, unit_price, qty, subtotal, item_discount, net_amount, payment_cash, payment_deposit
+transaction_payments: id, transaction_id, payment_channel_id, channel_name, channel_type(cash|credit|transfer|wallet), sub_type, amount, is_complimentary
+transaction_item_staff: id, transaction_item_id, role, staff_id, agency_id, staff_name, share_pct, amount_thb, share_amount
+transaction_branches: id, transaction_id, branch_id, branch_name, branch_code, share_pct, amount_thb
+skus                : id, internal_id, service_id, sku_kind(service|product|amount), category_id, group_id, type_id, name, display_name, unit, price_type, price, price_max, received_value, is_active, is_visible
+payment_channels    : id, name, type(cash|credit|transfer|wallet), sub_type, sort_order, is_active
+deposit_wallets     : id, member_id, balance
+service_balance     : id, member_id, sku_id, qty_available, qty_locked, unit_value

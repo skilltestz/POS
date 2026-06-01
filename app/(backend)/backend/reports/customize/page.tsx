@@ -3,9 +3,12 @@
 import { useMemo, useState } from 'react'
 import { Wrench, Check, Copy, Database, Lightbulb } from 'lucide-react'
 import { SOURCE_PAGES, type SourcePage, type FieldDef } from './_config'
+import { V2Builder } from './_v2_builder'
+import { V3Live } from './_v3_live'
 
 type Scope = 'General' | 'Backoffice'
 type Granularity = 'tx' | 'item'
+type Mode = 'v1' | 'v2' | 'v3'
 
 function slugify(s: string): string {
   return s.trim().toLowerCase().replace(/[^a-z0-9ก-๙]+/g, '-').replace(/^-+|-+$/g, '') || 'report'
@@ -77,6 +80,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
 }
 
 export default function ReportBuilderPage() {
+  const [mode, setMode] = useState<Mode>('v1')
   const [sourceId, setSourceId] = useState(SOURCE_PAGES[0].id)
   const source = useMemo(() => SOURCE_PAGES.find(s => s.id === sourceId)!, [sourceId])
 
@@ -137,6 +141,30 @@ export default function ReportBuilderPage() {
         </div>
       </div>
 
+      {/* Mode toggle */}
+      <div className="flex border border-gray-200 rounded-2xl p-1 bg-gray-50 self-start">
+        <button onClick={() => setMode('v1')}
+          className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors ${
+            mode === 'v1' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400 hover:text-gray-600'
+          }`}>
+          V1 · Quick Build
+        </button>
+        <button onClick={() => setMode('v2')}
+          className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors ${
+            mode === 'v2' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-400 hover:text-gray-600'
+          }`}>
+          V2 · Tool Builder
+        </button>
+        <button onClick={() => setMode('v3')}
+          className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors ${
+            mode === 'v3' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-400 hover:text-gray-600'
+          }`}>
+          V3 · Live
+        </button>
+      </div>
+
+      {mode !== 'v3' && (
+      <>
       {/* STEP 1 — Source */}
       <section className="bg-white rounded-2xl border border-gray-200 p-5">
         <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-3">1 · เลือกหน้า Source</p>
@@ -225,43 +253,64 @@ export default function ReportBuilderPage() {
           </label>
         </div>
       </section>
+      </>
+      )}
 
-      {/* STEP 3 — Fields */}
-      <section className="bg-white rounded-2xl border border-gray-200 p-5">
-        <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-3">3 · เลือก Columns ({chosenFields.length})</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {source.fields.map(f => {
-            const on = selected.has(f.key)
-            return (
-              <button key={f.key} onClick={() => toggleField(f.key)}
-                className={`text-left rounded-xl border px-3 py-2 transition-colors ${on ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
-                <div className="flex items-center gap-2">
-                  <span className={`w-4 h-4 rounded flex items-center justify-center ${on ? 'bg-indigo-600' : 'border border-gray-300'}`}>
-                    {on && <Check size={11} className="text-white" />}
-                  </span>
-                  <span className="text-xs font-semibold text-gray-800">{f.label}</span>
-                  {f.granularity === 'item' && <span className="text-[9px] font-bold text-purple-500 bg-purple-50 px-1 rounded">item</span>}
-                  {f.cross && <span className="text-[9px] font-bold text-blue-500 bg-blue-50 px-1 rounded">cross</span>}
-                  {f.future && <span className="text-[9px] font-bold text-gray-400 bg-gray-100 px-1 rounded">future</span>}
-                </div>
-                <p className="text-[10px] text-gray-400 font-mono mt-0.5 ml-6 truncate">{f.source}</p>
+      {/* V1: Steps 3 & 4 */}
+      {mode === 'v1' && (
+        <>
+          <section className="bg-white rounded-2xl border border-gray-200 p-5">
+            <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-3">3 · เลือก Columns ({chosenFields.length})</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {source.fields.map(f => {
+                const on = selected.has(f.key)
+                return (
+                  <button key={f.key} onClick={() => toggleField(f.key)}
+                    className={`text-left rounded-xl border px-3 py-2 transition-colors ${on ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
+                    <div className="flex items-center gap-2">
+                      <span className={`w-4 h-4 rounded flex items-center justify-center ${on ? 'bg-indigo-600' : 'border border-gray-300'}`}>
+                        {on && <Check size={11} className="text-white" />}
+                      </span>
+                      <span className="text-xs font-semibold text-gray-800">{f.label}</span>
+                      {f.granularity === 'item' && <span className="text-[9px] font-bold text-purple-500 bg-purple-50 px-1 rounded">item</span>}
+                      {f.cross && <span className="text-[9px] font-bold text-blue-500 bg-blue-50 px-1 rounded">cross</span>}
+                      {f.future && <span className="text-[9px] font-bold text-gray-400 bg-gray-100 px-1 rounded">future</span>}
+                    </div>
+                    <p className="text-[10px] text-gray-400 font-mono mt-0.5 ml-6 truncate">{f.source}</p>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+
+          <section className="bg-white rounded-2xl border border-gray-200 p-5">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">4 · Prompt (copy ไปสั่งสร้าง report)</p>
+              <button onClick={copyPrompt}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors">
+                {copied ? <><Check size={13} /> คัดลอกแล้ว</> : <><Copy size={13} /> Copy</>}
               </button>
-            )
-          })}
-        </div>
-      </section>
+            </div>
+            <pre className="bg-gray-900 rounded-xl p-4 text-[11px] font-mono text-gray-300 leading-relaxed overflow-x-auto whitespace-pre-wrap">{prompt}</pre>
+          </section>
+        </>
+      )}
 
-      {/* STEP 4 — Prompt */}
-      <section className="bg-white rounded-2xl border border-gray-200 p-5">
-        <div className="flex items-center justify-between mb-3">
-          <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">4 · Prompt (copy ไปสั่งสร้าง report)</p>
-          <button onClick={copyPrompt}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors">
-            {copied ? <><Check size={13} /> คัดลอกแล้ว</> : <><Copy size={13} /> Copy</>}
-          </button>
-        </div>
-        <pre className="bg-gray-900 rounded-xl p-4 text-[11px] font-mono text-gray-300 leading-relaxed overflow-x-auto whitespace-pre-wrap">{prompt}</pre>
-      </section>
+      {/* V2: Tool Builder */}
+      {mode === 'v2' && (
+        <V2Builder
+          source={source}
+          reportName={reportName}
+          scope={scope}
+          granularity={granularity}
+          statuses={statuses}
+          cashOnly={cashOnly}
+          exportXlsx={exportXlsx}
+        />
+      )}
+
+      {/* V3: Live */}
+      {mode === 'v3' && <V3Live />}
 
     </div>
   )

@@ -43,7 +43,14 @@
       "Skill(save-session:*)",
       "Bash(mkdir -p ~/.claude/session-data && date \"+%Y-%m-%d %H:%M\")",
       "Bash(timeout 90 npx tsc --noEmit --pretty false)",
-      "Bash(npx tsc *)"
+      "Bash(npx tsc *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(git merge *)",
+      "Bash(git fetch *)",
+      "Bash(git branch *)",
+      "Bash(echo \"EXIT:$?\")"
     ]
   }
 }
