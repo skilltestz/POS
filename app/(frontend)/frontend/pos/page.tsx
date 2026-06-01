@@ -31,19 +31,16 @@ const KIND_TABS: { key: KindFilter; label: string }[] = [
 async function generateTxNo(sb: ReturnType<typeof createClient>, branchCode: string) {
   const now = new Date()
   const prefix = `TX${branchCode}${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-  const { data } = await sb.from('transactions').select('transaction_no').like('transaction_no', `${prefix}%`).order('transaction_no', { ascending: false }).limit(1)
-  const lastNum = data && data.length > 0 ? parseInt((data[0].transaction_no as string).replace(prefix, '')) || 0 : 0
-  return `${prefix}${String(lastNum + 1).padStart(5, '0')}`
+  const { data } = await sb.rpc('next_sequence', { p_key: prefix })
+  return `${prefix}${String(data ?? 1).padStart(5, '0')}`
 }
 
 async function generateContractNo(sb: ReturnType<typeof createClient>, branchCode: string, isComplimentary: boolean) {
   const now = new Date()
   const contractPrefix = isComplimentary ? 'CP' : 'CC'
   const prefix = `${contractPrefix}${branchCode}${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (sb as any).from('transactions').select('contract_no').like('contract_no', `${prefix}%`).order('contract_no', { ascending: false }).limit(1)
-  const lastNum = data && data.length > 0 ? parseInt((data[0].contract_no as string).replace(prefix, '')) || 0 : 0
-  return `${prefix}${String(lastNum + 1).padStart(5, '0')}`
+  const { data } = await sb.rpc('next_sequence', { p_key: prefix })
+  return `${prefix}${String(data ?? 1).padStart(5, '0')}`
 }
 
 function isLive(sku: Tables<'skus'>) {

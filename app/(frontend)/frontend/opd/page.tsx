@@ -121,13 +121,8 @@ async function generateOpdId(supabase: ReturnType<typeof createClient>, memberCo
   const now = new Date()
   const d = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
   const prefix = `OPD-${memberCode}-${d}-`
-  const { data } = await supabase.from('opd_visits').select('opd_id').like('opd_id', `${prefix}%`).order('opd_id', { ascending: false }).limit(1)
-  let seq = 1
-  if (data && data.length > 0) {
-    const n = parseInt(data[0].opd_id.slice(prefix.length))
-    if (!isNaN(n)) seq = n + 1
-  }
-  return `${prefix}${String(seq).padStart(3, '0')}`
+  const { data } = await supabase.rpc('next_sequence', { p_key: prefix })
+  return `${prefix}${String(data ?? 1).padStart(3, '0')}`
 }
 
 // ─── Avatar ────────────────────────────────────────────────────────────────────

@@ -2960,6 +2960,7 @@ export type Database = {
     }
     Functions: {
       generate_contract_no: { Args: never; Returns: string }
+      next_sequence: { Args: { p_key: string }; Returns: number }
       generate_invoice_no: { Args: never; Returns: string }
       generate_job_order_no: { Args: never; Returns: string }
       generate_receipt_no: { Args: never; Returns: string }
