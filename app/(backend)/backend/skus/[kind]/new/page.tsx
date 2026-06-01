@@ -95,6 +95,7 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
     set('category_id', id)
     set('group_id', '')
     set('type_id', '')
+    setFieldErrors(fe => ({ ...fe, category_id: false, group_id: false, type_id: false }))
     const fg = groups.filter(g => g.category_id === id)
     setFilteredGroups(fg)
     setFilteredTypes(types.filter(t => fg.some(g => g.id === t.group_id)))
@@ -103,6 +104,7 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
   const handleGrpChange = (id: string) => {
     set('group_id', id)
     set('type_id', '')
+    setFieldErrors(fe => ({ ...fe, group_id: false, type_id: false }))
     setFilteredTypes(types.filter(t => t.group_id === id))
   }
 

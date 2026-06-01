@@ -121,8 +121,9 @@ async function generateOpdId(supabase: ReturnType<typeof createClient>, memberCo
   const now = new Date()
   const d = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
   const prefix = `OPD-${memberCode}-${d}-`
-  const { data } = await supabase.rpc('next_sequence', { p_key: prefix })
-  return `${prefix}${String(data ?? 1).padStart(3, '0')}`
+  const { data, error } = await supabase.rpc('next_sequence', { p_key: prefix })
+  if (error) throw error
+  return `${prefix}${String(data).padStart(3, '0')}`
 }
 
 // ─── Avatar ────────────────────────────────────────────────────────────────────

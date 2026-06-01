@@ -31,16 +31,18 @@ const KIND_TABS: { key: KindFilter; label: string }[] = [
 async function generateTxNo(sb: ReturnType<typeof createClient>, branchCode: string) {
   const now = new Date()
   const prefix = `TX${branchCode}${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-  const { data } = await sb.rpc('next_sequence', { p_key: prefix })
-  return `${prefix}${String(data ?? 1).padStart(5, '0')}`
+  const { data, error } = await sb.rpc('next_sequence', { p_key: prefix })
+  if (error) throw error
+  return `${prefix}${String(data).padStart(5, '0')}`
 }
 
 async function generateContractNo(sb: ReturnType<typeof createClient>, branchCode: string, isComplimentary: boolean) {
   const now = new Date()
   const contractPrefix = isComplimentary ? 'CP' : 'CC'
   const prefix = `${contractPrefix}${branchCode}${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-  const { data } = await sb.rpc('next_sequence', { p_key: prefix })
-  return `${prefix}${String(data ?? 1).padStart(5, '0')}`
+  const { data, error } = await sb.rpc('next_sequence', { p_key: prefix })
+  if (error) throw error
+  return `${prefix}${String(data).padStart(5, '0')}`
 }
 
 function isLive(sku: Tables<'skus'>) {
