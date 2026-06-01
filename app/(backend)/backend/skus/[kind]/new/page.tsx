@@ -47,6 +47,8 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
   const [filteredTypes, setFilteredTypes] = useState<Typ[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, boolean>>({})
+  const [displayNameEdited, setDisplayNameEdited] = useState(false)
 
   const [form, setForm] = useState({
     service_id: '',
@@ -119,16 +121,19 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
-    if (!form.service_id || !form.category_id || !form.group_id || !form.type_id || !form.name || !form.price) {
+    const fe: Record<string, boolean> = {
+      service_id: !form.service_id,
+      category_id: !form.category_id,
+      group_id: !form.group_id,
+      type_id: !form.type_id,
+      name: !form.name,
+      price: !form.price,
+      ...(kind === 'amount' ? { received_value: !form.received_value } : {}),
+      ...(form.price_type === 'open' ? { price_max: !form.price_max } : {}),
+    }
+    setFieldErrors(fe)
+    if (Object.values(fe).some(Boolean)) {
       setError('กรุณากรอกข้อมูลที่จำเป็นให้ครบ')
-      return
-    }
-    if (kind === 'amount' && !form.received_value) {
-      setError('กรุณาระบุมูลค่าที่จะได้รับ')
-      return
-    }
-    if (form.price_type === 'open' && !form.price_max) {
-      setError('Open Price ต้องระบุราคาสูงสุด')
       return
     }
     setSaving(true)
@@ -181,9 +186,9 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
             <div>
               <label className={labelCls}>รหัส Service ID *</label>
               <input type="text" value={form.service_id}
-                onChange={e => set('service_id', e.target.value.toUpperCase())}
+                onChange={e => { set('service_id', e.target.value.toUpperCase()); setFieldErrors(fe => ({ ...fe, service_id: false })) }}
                 placeholder={kind === 'service' ? 'เช่น FIL00104' : kind === 'product' ? 'เช่น PRD00101' : 'เช่น AMT00101'}
-                className={inputCls} />
+                className={inputCls + (fieldErrors.service_id ? ' border-red-500 ring-1 ring-red-500' : '')} />
             </div>
             <div>
               <label className={labelCls}>ประเภท</label>
@@ -196,25 +201,28 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
           <div className="grid grid-cols-3 gap-4">
             <div>
               <label className={labelCls}>Category *</label>
-              <select value={form.category_id} onChange={e => handleCatChange(e.target.value)} className={selectCls}>
+              <select value={form.category_id} onChange={e => handleCatChange(e.target.value)}
+                className={selectCls + (fieldErrors.category_id ? ' border-red-500 ring-1 ring-red-500' : '')}>
                 <option value="">— เลือก —</option>
-                {cats.map(c => <option key={c.id} value={c.id}>{c.unique_code} · {c.name}</option>)}
+                {cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
             <div>
               <label className={labelCls}>Group *</label>
               <select value={form.group_id} onChange={e => handleGrpChange(e.target.value)}
-                disabled={!form.category_id} className={selectCls}>
+                disabled={!form.category_id}
+                className={selectCls + (fieldErrors.group_id ? ' border-red-500 ring-1 ring-red-500' : '')}>
                 <option value="">— เลือก —</option>
-                {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.unique_code} · {g.name}</option>)}
+                {filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </div>
             <div>
               <label className={labelCls}>Type *</label>
               <select value={form.type_id} onChange={e => set('type_id', e.target.value)}
-                disabled={!form.group_id} className={selectCls}>
+                disabled={!form.group_id}
+                className={selectCls + (fieldErrors.type_id ? ' border-red-500 ring-1 ring-red-500' : '')}>
                 <option value="">— เลือก —</option>
-                {filteredTypes.map(t => <option key={t.id} value={t.id}>{t.unique_code} · {t.name}</option>)}
+                {filteredTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </div>
           </div>
@@ -224,14 +232,19 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
           <div>
             <label className={labelCls}>ชื่อในระบบ *</label>
             <input type="text" value={form.name}
-              onChange={e => { set('name', e.target.value); if (!form.display_name) set('display_name', e.target.value) }}
-              placeholder="ชื่อที่ใช้อ้างอิงภายใน" className={inputCls} />
+              onChange={e => {
+                set('name', e.target.value)
+                if (!displayNameEdited) set('display_name', e.target.value)
+                setFieldErrors(fe => ({ ...fe, name: false }))
+              }}
+              placeholder="ชื่อที่ใช้อ้างอิงภายใน"
+              className={inputCls + (fieldErrors.name ? ' border-red-500 ring-1 ring-red-500' : '')} />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className={labelCls}>ชื่อบนใบเสร็จ</label>
               <input type="text" value={form.display_name}
-                onChange={e => set('display_name', e.target.value)}
+                onChange={e => { setDisplayNameEdited(true); set('display_name', e.target.value) }}
                 placeholder="หากว่างจะใช้ชื่อในระบบ" className={inputCls} />
             </div>
             {kind !== 'amount' && units.length > 0 && (
@@ -280,7 +293,8 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
                     <input type="number" min="0" step="0.01" value={form.price}
-                      onChange={e => set('price', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                      onChange={e => { set('price', e.target.value); setFieldErrors(fe => ({ ...fe, price: false })) }}
+                      placeholder="0" className={inputCls + ' pl-7' + (fieldErrors.price ? ' border-red-500 ring-1 ring-red-500' : '')} />
                   </div>
                 </div>
                 <div>
@@ -288,7 +302,8 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
                     <input type="number" min="0" step="0.01" value={form.received_value}
-                      onChange={e => set('received_value', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                      onChange={e => { set('received_value', e.target.value); setFieldErrors(fe => ({ ...fe, received_value: false })) }}
+                      placeholder="0" className={inputCls + ' pl-7' + (fieldErrors.received_value ? ' border-red-500 ring-1 ring-red-500' : '')} />
                   </div>
                 </div>
               </div>
@@ -308,7 +323,8 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
                   <input type="number" min="0" step="0.01" value={form.price}
-                    onChange={e => set('price', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                    onChange={e => { set('price', e.target.value); setFieldErrors(fe => ({ ...fe, price: false })) }}
+                    placeholder="0" className={inputCls + ' pl-7' + (fieldErrors.price ? ' border-red-500 ring-1 ring-red-500' : '')} />
                 </div>
               </div>
               {form.price_type === 'open' && (
@@ -317,7 +333,8 @@ export default function NewSkuKindPage({ params }: { params: Promise<{ kind: str
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
                     <input type="number" min="0" step="0.01" value={form.price_max}
-                      onChange={e => set('price_max', e.target.value)} placeholder="0" className={inputCls + ' pl-7'} />
+                      onChange={e => { set('price_max', e.target.value); setFieldErrors(fe => ({ ...fe, price_max: false })) }}
+                      placeholder="0" className={inputCls + ' pl-7' + (fieldErrors.price_max ? ' border-red-500 ring-1 ring-red-500' : '')} />
                   </div>
                 </div>
               )}

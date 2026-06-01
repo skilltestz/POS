@@ -1,0 +1,202 @@
+'use client'
+
+import { useState } from 'react'
+import { createClient } from '@/lib/supabase-browser'
+import { useBranch } from '@/lib/branch-context'
+import { useAlert } from '@/lib/alert-context'
+import * as XLSX from 'xlsx'
+import ReportShell, { Th, Td } from '../../_components/ReportShell'
+import {
+  currentMonthRange, fmt, fmtDate, toISO,
+  cashRatio, itemPerformanceValue, type PaymentForRatio,
+} from '../../_components/report-utils'
+
+interface RawStaff {
+  staff_name: string
+  role: string
+  share_pct: number
+  share_amount: number | null
+  agency_id: string | null
+  agencies: { agency_code: string | null; first_name: string | null; last_name: string | null } | null
+}
+
+interface RawItem {
+  id: string
+  net_amount: number
+  subtotal: number
+  sku_id: string | null
+  skus: { internal_id: string | null; service_id: string | null } | null
+  transaction_item_staff: RawStaff[]
+}
+
+interface RawTx {
+  id: string
+  created_at: string | null
+  transaction_no: string
+  contract_no: string | null
+  receipt_no: string | null
+  members: { member_code: string | null } | null
+  transaction_payments: PaymentForRatio[]
+  transaction_items: RawItem[]
+}
+
+interface CounselorRow {
+  key: string
+  created_at: string | null
+  transaction_no: string
+  receipt_no: string | null
+  member_code: string | null
+  staff_name: string
+  bundle_code: string | null
+  sku_code: string | null
+  value: number
+}
+
+export default function SaleCounselorReportPage() {
+  const { selectedBranchId } = useBranch()
+  const { handleDbError } = useAlert()
+  const { from: defFrom, to: defTo } = currentMonthRange()
+
+  const [dateFrom, setDateFrom] = useState(defFrom)
+  const [dateTo, setDateTo] = useState(defTo)
+  const [rows, setRows] = useState<CounselorRow[]>([])
+  const [searching, setSearching] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [searched, setSearched] = useState(false)
+
+  const handleSearch = async () => {
+    setSearching(true)
+    const supabase = createClient()
+    let query = supabase
+      .from('transactions')
+      .select(`
+        id, created_at, transaction_no, contract_no, receipt_no,
+        members(member_code),
+        transaction_payments(channel_type, is_complimentary, amount),
+        transaction_items(
+          id, net_amount, sku_id,
+          skus(internal_id, service_id),
+          transaction_item_staff(
+            staff_name, role, share_pct, agency_id,
+            agencies(agency_code, first_name, last_name)
+          )
+        )
+      `)
+      .eq('status', 'confirmed')
+      .gte('created_at', toISO(dateFrom))
+      .lte('created_at', toISO(dateTo, true))
+      .order('created_at', { ascending: false })
+
+    if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
+
+    const { data, error } = await query
+    if (error) { handleDbError(error, 'ดึงรายงานพนักงานขาย'); setSearching(false); return }
+
+    const out: CounselorRow[] = []
+    for (const tx of (data ?? []) as unknown as RawTx[]) {
+      const ratio = cashRatio(tx.transaction_payments ?? [])
+      for (const item of tx.transaction_items ?? []) {
+        const itemPerf = itemPerformanceValue(item.net_amount, ratio)
+        const skuCode = item.skus?.internal_id ?? item.skus?.service_id ?? null
+        for (const s of item.transaction_item_staff ?? []) {
+          if (s.role !== 'sales') continue
+          const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
+          const agencyName = s.agencies
+            ? (s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' '))
+            : null
+          out.push({
+            key: `${item.id}-${s.staff_name}-${s.agency_id ?? ''}`,
+            created_at: tx.created_at,
+            transaction_no: tx.contract_no ?? tx.transaction_no,
+            receipt_no: tx.receipt_no,
+            member_code: tx.members?.member_code ?? null,
+            staff_name: s.agency_id ? (agencyName ?? s.staff_name) : s.staff_name,
+            bundle_code: null,
+            sku_code: skuCode,
+            value,
+          })
+        }
+      }
+    }
+    setRows(out)
+    setSearched(true)
+    setSearching(false)
+  }
+
+  const handleExport = () => {
+    setExporting(true)
+    try {
+      const exportData = rows.map(r => ({
+        'วันที่คีย์': fmtDate(r.created_at),
+        'เลขที่ธุรกรรม': r.transaction_no,
+        'เลขที่ใบเสร็จ': r.receipt_no ?? '',
+        'รหัสสมาชิก': r.member_code ?? '',
+        'พนักงานขาย/Agency': r.staff_name,
+        'รหัสชุด': r.bundle_code ?? '',
+        'รหัสสินค้า': r.sku_code ?? '',
+        'Performance เงินสด': Number(r.value),
+      }))
+      const ws = XLSX.utils.json_to_sheet(exportData)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'พนักงานขาย')
+      XLSX.writeFile(wb, `sale_counselor_${dateFrom}_${dateTo}.xlsx`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const total = rows.reduce((s, r) => s + r.value, 0)
+
+  return (
+    <ReportShell
+      title="ผลงานพนักงานขาย/เซลล์"
+      description="Performance เงินสดรายบรรทัดสินค้า × % Share ของเซลล์/Agency (รองรับยอดฟิกซ์)"
+      dateFrom={dateFrom}
+      onDateFromChange={setDateFrom}
+      dateTo={dateTo}
+      onDateToChange={setDateTo}
+      onSearch={handleSearch}
+      searching={searching}
+      onExport={handleExport}
+      exporting={exporting}
+      rowCount={rows.length}
+      searched={searched}
+    >
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-gray-200">
+            <Th>วันที่คีย์</Th>
+            <Th>เลขที่ธุรกรรม</Th>
+            <Th>เลขที่ใบเสร็จ</Th>
+            <Th>รหัสสมาชิก</Th>
+            <Th>พนักงานขาย/Agency</Th>
+            <Th>รหัสชุด</Th>
+            <Th>รหัสสินค้า</Th>
+            <Th>Performance เงินสด</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(r => (
+            <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
+              <Td>{fmtDate(r.created_at)}</Td>
+              <Td mono>{r.transaction_no}</Td>
+              <Td mono>{r.receipt_no ?? '—'}</Td>
+              <Td mono>{r.member_code ?? '—'}</Td>
+              <Td>{r.staff_name}</Td>
+              <Td mono>{r.bundle_code ?? '—'}</Td>
+              <Td mono>{r.sku_code ?? '—'}</Td>
+              <Td right>{fmt(r.value)}</Td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t border-gray-200 bg-gray-50 font-semibold">
+            <Td>รวม</Td>
+            <Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td>
+            <Td right>{fmt(total)}</Td>
+          </tr>
+        </tfoot>
+      </table>
+    </ReportShell>
+  )
+}

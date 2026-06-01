@@ -28,6 +28,18 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
 
   groups.push({ label: 'Tools', items: [{ label: 'Report Builder', href: '/backend/reports/customize' }] })
 
+  if (can(perms, BACKEND_FEATURES.REPORT_BACKOFFICE)) {
+    groups.push({
+      label: 'Backoffice Report',
+      items: [
+        { label: 'ยอดขายแยกตามสาขา', href: '/backend/reports/backoffice/branch-sale' },
+        { label: 'ผลงานพนักงานขาย', href: '/backend/reports/backoffice/sale-counselor' },
+        { label: 'ค่ามือแพทย์ (Consult & DF)', href: '/backend/reports/backoffice/doctor-consult-df' },
+        { label: 'รับชำระเงินรายวัน', href: '/backend/reports/backoffice/daily-payment' },
+      ],
+    })
+  }
+
   if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL)) {
     const items: NavLeaf[] = []
     if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL_CUSTOMERS))

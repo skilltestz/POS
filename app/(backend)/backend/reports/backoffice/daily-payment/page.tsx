@@ -1,0 +1,165 @@
+'use client'
+
+import { useState } from 'react'
+import { createClient } from '@/lib/supabase-browser'
+import { useBranch } from '@/lib/branch-context'
+import { useAlert } from '@/lib/alert-context'
+import * as XLSX from 'xlsx'
+import ReportShell, { Th, Td } from '../../_components/ReportShell'
+import { currentMonthRange, fmt, fmtDate, toISO, paymentLevels } from '../../_components/report-utils'
+
+interface RawPayment {
+  id: string
+  channel_type: string | null
+  channel_name: string | null
+  sub_type: string | null
+  amount: number
+}
+
+interface RawTx {
+  id: string
+  created_at: string | null
+  transaction_no: string
+  branches: { code: string | null; name: string | null } | null
+  transaction_payments: RawPayment[]
+}
+
+interface PaymentRow {
+  key: string
+  created_at: string | null
+  branch: string
+  transaction_no: string
+  category: string
+  group: string
+  type: string
+  amount: number
+}
+
+export default function DailyPaymentReportPage() {
+  const { selectedBranchId } = useBranch()
+  const { handleDbError } = useAlert()
+  const { from: defFrom, to: defTo } = currentMonthRange()
+
+  const [dateFrom, setDateFrom] = useState(defFrom)
+  const [dateTo, setDateTo] = useState(defTo)
+  const [rows, setRows] = useState<PaymentRow[]>([])
+  const [searching, setSearching] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [searched, setSearched] = useState(false)
+
+  const handleSearch = async () => {
+    setSearching(true)
+    const supabase = createClient()
+    let query = supabase
+      .from('transactions')
+      .select(`
+        id, created_at, transaction_no, contract_no,
+        branches(code, name),
+        transaction_payments(id, channel_type, channel_name, sub_type, amount)
+      `)
+      .eq('status', 'confirmed')
+      .gte('created_at', toISO(dateFrom))
+      .lte('created_at', toISO(dateTo, true))
+      .order('created_at', { ascending: false })
+
+    if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
+
+    const { data, error } = await query
+    if (error) { handleDbError(error, 'ดึงรายงานรับชำระเงิน'); setSearching(false); return }
+
+    const out: PaymentRow[] = []
+    for (const tx of (data ?? []) as unknown as RawTx[]) {
+      const branch = tx.branches?.code ?? tx.branches?.name ?? '—'
+      for (const p of tx.transaction_payments ?? []) {
+        const lv = paymentLevels(p)
+        out.push({
+          key: p.id,
+          created_at: tx.created_at,
+          branch,
+          transaction_no: tx.contract_no ?? tx.transaction_no,
+          category: lv.category,
+          group: lv.group,
+          type: lv.type,
+          amount: Math.round(Number(p.amount) * 100) / 100,
+        })
+      }
+    }
+    setRows(out)
+    setSearched(true)
+    setSearching(false)
+  }
+
+  const handleExport = () => {
+    setExporting(true)
+    try {
+      const exportData = rows.map(r => ({
+        'วันที่คีย์': fmtDate(r.created_at),
+        'สาขาต้นทาง': r.branch,
+        'เลขที่ธุรกรรม': r.transaction_no,
+        'ช่องทาง (Category)': r.category,
+        'กลุ่ม (Group)': r.group,
+        'รูปแบบ (Type)': r.type,
+        'จำนวนเงิน': Number(r.amount),
+      }))
+      const ws = XLSX.utils.json_to_sheet(exportData)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'รับชำระเงิน')
+      XLSX.writeFile(wb, `daily_payment_${dateFrom}_${dateTo}.xlsx`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const total = rows.reduce((s, r) => s + r.amount, 0)
+
+  return (
+    <ReportShell
+      title="สรุปยอดรับชำระเงินรายวัน"
+      description="แตกยอดรายบรรทัดวิธีชำระ แยกช่องทาง 3 ระดับ (Category / Group / Type) ตามสาขาที่คีย์บิล"
+      dateFrom={dateFrom}
+      onDateFromChange={setDateFrom}
+      dateTo={dateTo}
+      onDateToChange={setDateTo}
+      onSearch={handleSearch}
+      searching={searching}
+      onExport={handleExport}
+      exporting={exporting}
+      rowCount={rows.length}
+      searched={searched}
+    >
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-gray-200">
+            <Th>วันที่คีย์</Th>
+            <Th>สาขาต้นทาง</Th>
+            <Th>เลขที่ธุรกรรม</Th>
+            <Th>Category</Th>
+            <Th>Group</Th>
+            <Th>Type</Th>
+            <Th>จำนวนเงิน</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(r => (
+            <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
+              <Td>{fmtDate(r.created_at)}</Td>
+              <Td mono>{r.branch}</Td>
+              <Td mono>{r.transaction_no}</Td>
+              <Td>{r.category || '—'}</Td>
+              <Td>{r.group || '—'}</Td>
+              <Td>{r.type || '—'}</Td>
+              <Td right>{fmt(r.amount)}</Td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t border-gray-200 bg-gray-50 font-semibold">
+            <Td>รวม</Td>
+            <Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td>
+            <Td right>{fmt(total)}</Td>
+          </tr>
+        </tfoot>
+      </table>
+    </ReportShell>
+  )
+}

@@ -2421,6 +2421,8 @@ export type Database = {
           id: string
           item_discount: number
           net_amount: number
+          payment_cash: number | null
+          payment_deposit: number | null
           qty: number
           service_id: string
           sku_id: string | null
@@ -2437,6 +2439,8 @@ export type Database = {
           id?: string
           item_discount?: number
           net_amount?: number
+          payment_cash?: number | null
+          payment_deposit?: number | null
           qty?: number
           service_id: string
           sku_id?: string | null
@@ -2453,6 +2457,8 @@ export type Database = {
           id?: string
           item_discount?: number
           net_amount?: number
+          payment_cash?: number | null
+          payment_deposit?: number | null
           qty?: number
           service_id?: string
           sku_id?: string | null

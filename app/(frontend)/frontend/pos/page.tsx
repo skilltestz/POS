@@ -339,18 +339,34 @@ export default function PosPage() {
     }).select().single()
     if (txErr || !tx) { handleDbError(txErr ?? 'บันทึกไม่สำเร็จ', 'บันทึก Transaction'); setError(txErr?.message ?? 'บันทึกไม่สำเร็จ'); setSaving(false); return }
 
-    // Items
+    // Items — pro-rate discount by line subtotal, then split net into cash/deposit.
+    const r4 = (n: number) => Math.round(n * 10000) / 10000
+    const round6 = (n: number) => Math.round(n * 1e6) / 1e6
+    const lineSubtotals = cart.map(i => i.unitPrice * i.qty)
+    const discountAmts = lineSubtotals.map(ls => subtotal > 0 ? r4(discount * ls / subtotal) : 0)
+    if (cart.length > 0 && discount > 0) {
+      const sumExceptLast = discountAmts.slice(0, -1).reduce((a, b) => a + b, 0)
+      discountAmts[discountAmts.length - 1] = r4(discount - sumExceptLast)
+    }
+    const netAmts = lineSubtotals.map((ls, idx) => r4(ls - discountAmts[idx]))
+    // Cash ratio from bill: cash/credit/transfer share of total. Comp whole bill → 0.
+    const cashTotal = paymentLines
+      .filter(l => !l.isComplimentary && ['cash', 'credit', 'transfer'].includes(l.channelType))
+      .reduce((s, l) => s + l.amount, 0)
+    const cashRatio = (allComplimentary || total <= 0) ? 0 : round6(cashTotal / total)
+    const payCash = netAmts.map(n => allComplimentary ? 0 : r4(cashRatio * n))
+    const payDeposit = netAmts.map((n, idx) => allComplimentary ? 0 : r4(n - payCash[idx]))
+
     const { data: insertedItems, error: itemErr } = await sb.from('transaction_items').insert(
-      cart.map(i => {
-        const ls = i.unitPrice * i.qty
-        return { transaction_id: tx.id, sku_id: i.sku.id, service_id: i.sku.service_id, sku_name: i.sku.name, display_name: i.sku.display_name, unit: i.sku.unit, sku_kind: i.sku.sku_kind, unit_price: i.unitPrice, qty: i.qty, subtotal: ls }
+      cart.map((i, idx) => {
+        const ls = lineSubtotals[idx]
+        return { transaction_id: tx.id, sku_id: i.sku.id, service_id: i.sku.service_id, sku_name: i.sku.name, display_name: i.sku.display_name, unit: i.sku.unit, sku_kind: i.sku.sku_kind, unit_price: i.unitPrice, qty: i.qty, subtotal: ls, item_discount: discountAmts[idx], net_amount: netAmts[idx], payment_cash: payCash[idx], payment_deposit: payDeposit[idx] }
       })
     ).select('id')
     if (itemErr) { handleDbError(itemErr, 'บันทึก Items'); setError(itemErr.message); setSaving(false); return }
 
     // Item staff — always recompute amount_thb from line subtotal × share_pct,
     // last entry per (item,role) absorbs rounding remainder so SUM exactly = subtotal.
-    const r4 = (n: number) => Math.round(n * 10000) / 10000
     const staffRows: { transaction_item_id: string; role: string; staff_id: string | null; agency_id: string | null; staff_name: string; share_pct: number; amount_thb: number }[] = []
     cart.forEach((item, idx) => {
       const itemId = insertedItems?.[idx]?.id
@@ -390,7 +406,6 @@ export default function PosPage() {
     if (branchSplits.length > 0) {
       // Normalize amounts from share_pct against the final transaction total.
       // Last row absorbs any rounding remainder.
-      const r4 = (n: number) => Math.round(n * 10000) / 10000
       const computed = branchSplits.map(s => ({ ...s, amount: r4(total * s.sharePct / 100) }))
       const sumExceptLast = computed.slice(0, -1).reduce((a, b) => a + b.amount, 0)
       const sumAllPct = computed.reduce((a, b) => a + b.sharePct, 0)

@@ -84,3 +84,51 @@ export function computeSellerValues(tx: RawTxnForCalc): Record<string, SellerVal
   }
   return result
 }
+
+const round4 = (n: number) => Math.round(n * 10000) / 10000
+
+export interface PaymentForRatio {
+  channel_type: string
+  is_complimentary: boolean | null
+  amount: number
+}
+
+// Sum of cash-group payments (cash + credit + transfer), excluding complimentary.
+export function cashSum(payments: PaymentForRatio[]): number {
+  return round4(
+    payments
+      .filter(p => CASH_TYPES.has(p.channel_type) && !p.is_complimentary)
+      .reduce((s, p) => s + Number(p.amount), 0),
+  )
+}
+
+// Cash Ratio = cash-group total / total paid (incl. wallet) = Cash / (Subtotal - Discount + Wallet).
+export function cashRatio(payments: PaymentForRatio[]): number {
+  const allPaid = payments.reduce((s, p) => s + Number(p.amount), 0)
+  if (allPaid === 0) return 0
+  return cashSum(payments) / allPaid
+}
+
+// Item Performance Value = item net amount * cash ratio.
+export function itemPerformanceValue(netAmount: number, ratio: number): number {
+  return round4(Number(netAmount) * ratio)
+}
+
+export interface PaymentLevels {
+  category: string
+  group: string
+  type: string
+}
+
+// Hierarchical payment channel mapping: Category -> Group -> Type.
+export function paymentLevels(p: {
+  channel_type: string | null
+  channel_name: string | null
+  sub_type: string | null
+}): PaymentLevels {
+  return {
+    category: p.channel_type ?? '',
+    group: p.channel_name ?? '',
+    type: p.sub_type ?? '',
+  }
+}
