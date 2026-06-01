@@ -333,7 +333,7 @@ export default function PosPage() {
       seller_id: txSellerId ?? userId, seller_name: txSellerName || username,
       subtotal, discount, total,
       payment_method: payMethod,
-      notes: notes.trim() || null, status: 'approval_pending',
+      notes: notes.trim() || null, status: 'pending_approval',
     }).select().single()
     if (txErr || !tx) { handleDbError(txErr ?? 'บันทึกไม่สำเร็จ', 'บันทึก Transaction'); setError(txErr?.message ?? 'บันทึกไม่สำเร็จ'); setSaving(false); return }
 
