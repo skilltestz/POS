@@ -2,12 +2,17 @@
 
 import { useState } from 'react'
 import { X, Search, Plus, Trash2 } from 'lucide-react'
-import type { ClinicStaff, ConsultEntry, AllocationUnit } from '../pos-types'
+import type {
+  ClinicStaff, ConsultEntry, AllocationUnit,
+  ConsultItem, DoctorGroupRate, DoctorGroupDefault,
+} from '../pos-types'
 
 interface Props {
   consults: ConsultEntry[]
   allDoctors: ClinicStaff[]
-  total: number
+  consultItems: ConsultItem[]          // per-item { categoryId, netAmount } from cart
+  doctorGroupRates: DoctorGroupRate[]  // doctor_group_category_rates rows
+  doctorGroupDefaults: DoctorGroupDefault[]  // doctor_groups fallback rows
   onChange: (consults: ConsultEntry[]) => void
   onClose: () => void
 }
@@ -24,29 +29,70 @@ function distributePercent(n: number): number[] {
   return arr
 }
 
-export default function ConsultModal({ consults, allDoctors, total: totalProp, onChange, onClose }: Props) {
-  const total = Number.isFinite(totalProp) ? totalProp : 0
+/**
+ * Calculate consult pool for a doctor from their group's category rates.
+ * pool = Σ(item.netAmount × category_consult_rate)
+ * Falls back to doctor_groups.consult_pct when no specific category rate is found.
+ * Stored as a snapshot at TX time — future group config changes have no retroactive effect.
+ */
+function calcPool(
+  doctorId: string,
+  allDoctors: ClinicStaff[],
+  consultItems: ConsultItem[],
+  rates: DoctorGroupRate[],
+  defaults: DoctorGroupDefault[],
+): number {
+  const doctor = allDoctors.find(d => d.id === doctorId)
+  const groupId = doctor?.doctorGroupId ?? null
+  const groupDefault = defaults.find(g => g.id === groupId) ?? null
+
+  return consultItems.reduce((sum, item) => {
+    const specific = (groupId && item.categoryId)
+      ? rates.find(r => r.doctor_group_id === groupId && r.category_id === item.categoryId)
+      : null
+
+    let rate = 0
+    if (specific) {
+      rate = specific.consult_unit === 'percent' ? specific.consult_value / 100 : 0
+    } else if (groupDefault && groupDefault.consult_unit === 'percent') {
+      rate = (groupDefault.consult_pct ?? 0) / 100
+    }
+
+    return round4(sum + item.netAmount * rate)
+  }, 0)
+}
+
+export default function ConsultModal({
+  consults, allDoctors, consultItems, doctorGroupRates, doctorGroupDefaults, onChange, onClose,
+}: Props) {
   const [unit, setUnit] = useState<AllocationUnit>('pct')
   const [local, setLocal] = useState<ConsultEntry[]>(consults)
   const [search, setSearch] = useState('')
 
-  const totalPct = local.reduce((s, c) => s + c.sharePct, 0)
+  // Shared pool = first selected doctor's group rates applied to all cart items
+  const sharedPool = local.length > 0
+    ? calcPool(local[0].staffId, allDoctors, consultItems, doctorGroupRates, doctorGroupDefaults)
+    : 0
+
   const totalAmt = local.reduce((s, c) => s + c.amount, 0)
-  const overLimit = totalAmt - total > 0.01
-  const isPartial = local.length > 0 && Math.abs(totalPct - 100) > 0.01 && !overLimit
+  const totalPct = local.reduce((s, c) => s + c.sharePct, 0)
+  const isPartial = local.length > 0 && Math.abs(totalPct - 100) > 0.01
 
   const redistribute = (rows: ConsultEntry[]): ConsultEntry[] => {
     if (rows.length === 0) return rows
+    const pool = calcPool(rows[0].staffId, allDoctors, consultItems, doctorGroupRates, doctorGroupDefaults)
     const pcts = distributePercent(rows.length)
-    const amts = pcts.map(p => round4(total * p / 100))
-    const sumExceptLast = amts.slice(0, -1).reduce((s, a) => s + a, 0)
-    amts[amts.length - 1] = round4(total - sumExceptLast)
-    return rows.map((r, i) => ({ ...r, sharePct: pcts[i], amount: amts[i] }))
+    const amts = pcts.map(p => round4(pool * p / 100))
+    if (pool > 0) {
+      const sumExceptLast = amts.slice(0, -1).reduce((s, a) => s + a, 0)
+      amts[amts.length - 1] = round4(pool - sumExceptLast)
+    }
+    return rows.map((r, i) => ({ ...r, sharePct: pcts[i], amount: amts[i], pool }))
   }
 
   const add = (cs: ClinicStaff) => {
     if (local.some(c => c.staffId === cs.id)) return
-    setLocal(redistribute([...local, { staffId: cs.id, staffName: cs.name, sharePct: 0, amount: 0 }]))
+    setLocal(redistribute([...local, { staffId: cs.id, staffName: cs.name, sharePct: 0, amount: 0, pool: 0 }]))
   }
 
   const remove = (id: string) => {
@@ -56,23 +102,28 @@ export default function ConsultModal({ consults, allDoctors, total: totalProp, o
   const updatePct = (id: string, val: string) => {
     const n = parseFloat(val)
     if (isNaN(n) || n < 0) return
-    setLocal(prev => prev.map(c => c.staffId === id ? { ...c, sharePct: n, amount: round4(total * n / 100) } : c))
+    setLocal(prev => prev.map(c =>
+      c.staffId === id ? { ...c, sharePct: n, amount: round4(sharedPool * n / 100), pool: sharedPool } : c
+    ))
   }
 
   const updateAmt = (id: string, val: string) => {
     const n = parseFloat(val)
     if (isNaN(n) || n < 0) return
-    const pct = total > 0 ? round2(n / total * 100) : 0
-    setLocal(prev => prev.map(c => c.staffId === id ? { ...c, amount: round4(n), sharePct: pct } : c))
+    const pct = sharedPool > 0 ? round2(n / sharedPool * 100) : 0
+    setLocal(prev => prev.map(c =>
+      c.staffId === id ? { ...c, amount: round4(n), sharePct: pct, pool: sharedPool } : c
+    ))
   }
 
   const handleApply = () => {
-    if (overLimit) return
     if (isPartial) {
-      const ok = window.confirm(`รวมแล้วเป็น ${totalPct.toFixed(2)}% (${totalAmt.toFixed(2)} ฿) ไม่ครบ 100% / ${total.toFixed(2)} ฿\n\nต้องการบันทึกแบบบางส่วน?`)
+      const ok = window.confirm(
+        `รวมแล้วเป็น ${totalPct.toFixed(2)}% · ฿${totalAmt.toFixed(2)}\nPool: ฿${sharedPool.toFixed(2)}\n\nต้องการบันทึกแบบบางส่วน?`
+      )
       if (!ok) return
     }
-    onChange(local); onClose()
+    onChange(local.map(c => ({ ...c, pool: sharedPool }))); onClose()
   }
 
   const available = allDoctors.filter(
@@ -85,7 +136,12 @@ export default function ConsultModal({ consults, allDoctors, total: totalProp, o
         <div className="flex items-center justify-between px-5 py-4 border-b flex-shrink-0">
           <div>
             <h3 className="text-base font-bold text-gray-900">Doctor Consult</h3>
-            <p className="text-[11px] text-gray-500 mt-0.5">ยอดสุทธิ {total.toFixed(2)} ฿</p>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              Pool ฿{sharedPool.toFixed(2)}
+              {sharedPool === 0 && local.length > 0 && (
+                <span className="ml-1 text-amber-500">(ยังไม่มี Doctor Group / Category Rate)</span>
+              )}
+            </p>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
         </div>
@@ -96,8 +152,8 @@ export default function ConsultModal({ consults, allDoctors, total: totalProp, o
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-purple-700 uppercase tracking-wide">Selected</span>
                 {local.length > 0 && (
-                  <span className={`text-xs font-bold ${overLimit ? 'text-red-500' : isPartial ? 'text-amber-600' : 'text-purple-600'}`}>
-                    {totalPct.toFixed(2)}% · {totalAmt.toFixed(2)} ฿
+                  <span className={`text-xs font-bold ${isPartial ? 'text-amber-600' : 'text-purple-600'}`}>
+                    {totalPct.toFixed(2)}% · ฿{totalAmt.toFixed(2)}
                   </span>
                 )}
               </div>
@@ -114,7 +170,7 @@ export default function ConsultModal({ consults, allDoctors, total: totalProp, o
                   <div key={c.staffId} className="flex items-center gap-2 px-4 py-3">
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-semibold text-gray-900 truncate">{c.staffName}</p>
-                      <p className="text-[10px] text-gray-400">{c.sharePct.toFixed(2)}% · {c.amount.toFixed(2)} ฿</p>
+                      <p className="text-[10px] text-gray-400">{c.sharePct.toFixed(2)}% · ฿{c.amount.toFixed(2)}</p>
                     </div>
                     <div className="flex items-center gap-1 flex-shrink-0">
                       {unit === 'pct' ? (
@@ -140,11 +196,6 @@ export default function ConsultModal({ consults, allDoctors, total: totalProp, o
                 ))
               )}
             </div>
-            {overLimit && (
-              <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">
-                เกินยอดสุทธิ ({totalAmt.toFixed(2)} ฿ / {total.toFixed(2)} ฿)
-              </p>
-            )}
           </div>
 
           <div className="w-1/2 flex flex-col">
@@ -183,8 +234,7 @@ export default function ConsultModal({ consults, allDoctors, total: totalProp, o
         <div className="border-t px-5 py-3 flex gap-2 flex-shrink-0">
           <button onClick={onClose} className="flex-1 rounded-xl border border-gray-300 py-2.5 text-sm text-gray-600 hover:bg-gray-50">ยกเลิก</button>
           <button onClick={handleApply}
-            disabled={overLimit}
-            className="flex-1 rounded-xl bg-purple-600 py-2.5 text-sm font-bold text-white hover:bg-purple-700 disabled:opacity-40">
+            className="flex-1 rounded-xl bg-purple-600 py-2.5 text-sm font-bold text-white hover:bg-purple-700">
             บันทึก
           </button>
         </div>

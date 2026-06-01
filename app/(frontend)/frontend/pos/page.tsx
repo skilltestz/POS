@@ -1,12 +1,12 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import { useBranch } from '@/lib/branch-context'
 import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen } from 'lucide-react'
 import type { Tables } from '@/types/database'
-import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap, BundleRaw } from './pos-types'
+import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap, BundleRaw, ConsultItem, DoctorGroupRate, DoctorGroupDefault } from './pos-types'
 import { bundleToSkuRow } from './pos-types'
 import MemberPickerModal, { MemberAvatar } from './components/MemberPickerModal'
 import BranchModal from './components/BranchModal'
@@ -80,6 +80,10 @@ export default function PosPage() {
   const [allStaff, setAllStaff] = useState<ClinicStaff[]>([])
   const [paymentChannels, setPaymentChannels] = useState<PaymentChannel[]>([])
   const [complimentaryTypes, setComplimentaryTypes] = useState<ComplimentaryType[]>([])
+  const [doctorGroupRates, setDoctorGroupRates] = useState<DoctorGroupRate[]>([])
+  const [doctorGroupDefaults, setDoctorGroupDefaults] = useState<DoctorGroupDefault[]>([])
+  // Map<bundleId → sub-items with category_id> for per-category consult pool calculation
+  const [bundleExpansion, setBundleExpansion] = useState<Map<string, { face_value: number; category_id: string | null }[]>>(new Map())
 
   // Transaction state
   const [selectedMember, setSelectedMember] = useState<MemberSnap | null>(null)
@@ -129,7 +133,7 @@ export default function PosPage() {
       sb.from('sku_groups').select('*').eq('is_active', true).order('unique_code'),
       sb.from('sku_types').select('*').eq('is_active', true).order('unique_code'),
       sb.from('branches').select('id, name, code').eq('is_active', true).order('name'),
-      sb.from('clinic_staff').select('id, name, code, role').eq('is_active', true).order('name'),
+      sb.from('clinic_staff').select('id, name, code, role, doctor_group_id').eq('is_active', true).order('name'),
       sb.from('payment_channels').select('id, name, type, sub_type, payment_channel_sub_types(id, name, is_active)').eq('is_active', true).order('sort_order'),
       sb.from('complimentary_types').select('id, name').eq('is_active', true).order('sort_order'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -144,7 +148,9 @@ export default function PosPage() {
       setSkus([...liveSkus, ...bundleSkus])
       setCats(c ?? []); setGroups(g ?? []); setFilteredGroups(g ?? []); setTypes(t ?? []); setFilteredTypes(t ?? [])
       setAllBranches((b ?? []) as BranchSnap[])
-      setAllStaff((st ?? []) as ClinicStaff[])
+      setAllStaff(((st ?? []) as Array<{ id: string; name: string; code: string | null; role: string; doctor_group_id: string | null }>).map(r => ({
+        id: r.id, name: r.name, code: r.code, role: r.role as ClinicStaff['role'], doctorGroupId: r.doctor_group_id,
+      })))
       setPaymentChannels((pc ?? []).map((c: Record<string, unknown>) => ({
         id: c.id as string,
         name: c.name as string,
@@ -160,6 +166,15 @@ export default function PosPage() {
       const anyPermIds = new Set((anyPerm ?? []).map((r: { user_id: string }) => r.user_id))
       setAllUsers(((us ?? []) as UserSnap[]).filter(u => posPermIds.has(u.id) || !anyPermIds.has(u.id)))
     })
+    // Doctor group rates for consult pool calculation
+    Promise.all([
+      sb.from('doctor_group_category_rates').select('doctor_group_id, category_id, consult_value, consult_unit'),
+      sb.from('doctor_groups').select('id, consult_pct, consult_unit').eq('is_active', true),
+    ]).then(([{ data: dgr }, { data: dg }]) => {
+      setDoctorGroupRates((dgr ?? []) as DoctorGroupRate[])
+      setDoctorGroupDefaults((dg ?? []) as DoctorGroupDefault[])
+    })
+
     sb.auth.getUser().then(({ data }) => {
       if (data.user) {
         setCurrentUserId(data.user.id)
@@ -185,6 +200,30 @@ export default function PosPage() {
     if (!branch) return
     setBranchSplits([{ branchId: branch.id, branchName: branch.name, branchCode: branch.code, sharePct: 100, amount: 0 }])
   }, [userDefaultBranchId, allBranches, selectedBranch]) // eslint-disable-line
+
+  // Fetch bundle sub-items (with category_id) when bundles are in cart — used for per-category consult pool
+  useEffect(() => {
+    const bundles = cart.filter(i => i.sku.sku_kind === 'bundle')
+    if (bundles.length === 0) { setBundleExpansion(new Map()); return }
+    const sb = createClient()
+    Promise.all(
+      bundles.map(b =>
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (sb as any).from('bundle_items')
+          .select('face_value, skus(category_id)')
+          .eq('bundle_id', b.sku.id)
+          .then(({ data }: { data: Array<{ face_value: number; skus: { category_id: string | null } | null }> | null }) => ({
+            bundleId: b.sku.id,
+            items: (data ?? []).map(r => ({ face_value: r.face_value, category_id: r.skus?.category_id ?? null })),
+          }))
+      )
+    ).then(results => {
+      const map = new Map<string, { face_value: number; category_id: string | null }[]>()
+      results.forEach(r => map.set(r.bundleId, r.items))
+      setBundleExpansion(map)
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart.filter(i => i.sku.sku_kind === 'bundle').map(i => i.sku.id).join(',')])
 
   // URL param ?member_id pre-fill
   useEffect(() => {
@@ -300,6 +339,33 @@ export default function PosPage() {
     : subtotal * (parseFloat(discountInput) || 0) / 100
   const discountPct = subtotal > 0 ? (discount / subtotal * 100) : 0
   const total = Math.max(0, subtotal - discount)
+
+  // Per-item { categoryId, netAmount } for ConsultModal pool calculation.
+  // Bundle items are expanded to sub-items using bundleExpansion (fetched async).
+  const consultItems = useMemo<ConsultItem[]>(() => {
+    const r4 = (n: number) => Math.round(n * 10000) / 10000
+    const result: ConsultItem[] = []
+    cart.forEach(item => {
+      const itemSub = item.unitPrice * item.qty
+      const itemDisc = subtotal > 0 ? r4(discount * itemSub / subtotal) : 0
+      const itemNet = r4(itemSub - itemDisc)
+      if (item.sku.sku_kind === 'bundle') {
+        const subItems = bundleExpansion.get(item.sku.id) ?? []
+        if (subItems.length === 0) {
+          result.push({ categoryId: item.sku.category_id, netAmount: itemNet })
+        } else {
+          const faceTotal = subItems.reduce((s, bi) => s + bi.face_value, 0) || 1
+          subItems.forEach(bi => {
+            result.push({ categoryId: bi.category_id, netAmount: r4(itemNet * bi.face_value / faceTotal) })
+          })
+        }
+      } else {
+        result.push({ categoryId: item.sku.category_id, netAmount: itemNet })
+      }
+    })
+    return result
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart, bundleExpansion, discount, subtotal])
 
   const paid = paymentLines.reduce((sum, l) => sum + l.amount, 0)
 
@@ -606,7 +672,7 @@ export default function PosPage() {
     <>
       {showMemberModal && <MemberPickerModal selected={selectedMember} onSelect={setSelectedMember} onClose={() => setShowMemberModal(false)} />}
       {showBranchModal && <BranchModal splits={branchSplits} allBranches={allBranches} total={total} onChange={setBranchSplits} onClose={() => setShowBranchModal(false)} />}
-      {showConsultModal && <ConsultModal consults={consultEntries} allDoctors={allStaff.filter(s => s.role === 'doctor')} total={total} onChange={setConsultEntries} onClose={() => setShowConsultModal(false)} />}
+      {showConsultModal && <ConsultModal consults={consultEntries} allDoctors={allStaff.filter(s => s.role === 'doctor')} consultItems={consultItems} doctorGroupRates={doctorGroupRates} doctorGroupDefaults={doctorGroupDefaults} onChange={setConsultEntries} onClose={() => setShowConsultModal(false)} />}
       {showPayModal && <PaymentModal total={total} lines={paymentLines} channels={paymentChannels} complimentaryTypes={complimentaryTypes} walletBalance={walletBalance} onChange={setPaymentLines} onClose={() => setShowPayModal(false)} />}
       {showSalesAgencyModal && (
         <SalesAgencyModal

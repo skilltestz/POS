@@ -53,6 +53,28 @@ export interface ClinicStaff {
   name: string
   code: string | null
   role: 'staff' | 'agency' | 'doctor'
+  doctorGroupId?: string | null
+}
+
+// Per-item consult calculation input (one entry per cart/bundle-sub item)
+export interface ConsultItem {
+  categoryId: string | null
+  netAmount: number
+}
+
+// doctor_group_category_rates row (pre-fetched, passed to ConsultModal)
+export interface DoctorGroupRate {
+  doctor_group_id: string
+  category_id: string
+  consult_value: number
+  consult_unit: string  // 'percent' | 'baht'
+}
+
+// doctor_groups fallback rates (pre-fetched, passed to ConsultModal)
+export interface DoctorGroupDefault {
+  id: string
+  consult_pct: number
+  consult_unit: string  // 'percent' | 'baht'
 }
 
 export interface BranchSnap {
@@ -130,7 +152,8 @@ export interface ConsultEntry {
   staffId: string
   staffName: string
   sharePct: number
-  amount: number  // allocated THB (4 decimals)
+  amount: number  // allocated THB = pool × sharePct/100  (snapshot at TX time)
+  pool: number    // doctor's group consult pool for this transaction (snapshot)
 }
 
 // Payment line (multi-payment)
