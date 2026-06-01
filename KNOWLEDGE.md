@@ -223,6 +223,152 @@ export default function Page({ params }) {
 
 ---
 
+## 8. POS — Bundle & Transaction Logic
+
+### 8.1 Bundle Pricing (pos-types.ts)
+- `BundleRaw` ต้องมี `price_type: 'fix'|'open'` และ `price_max: number|null`
+- Query bundles: `select('id, code, name, price, price_type, price_max, category_id')`
+- `bundleToSkuRow()` map `'fix' → 'fixed'`, pass `price_max`
+- Display ใน POS card: `sku.price_type === 'fixed' ? ฿price : Open ฿price–฿price_max`
+
+### 8.2 Bundle Breakdown (pos/page.tsx — handleSave)
+**สูตรที่ถูก:**
+```typescript
+// True subtotal ของ bundle sub-item
+const biLineSub = r4(bi.face_value * bi.qty * item.qty)  // ← ต้องคูณ bi.qty ด้วย!
+
+// Net allocated ตาม face_value weight (ไม่คูณ bi.qty ในสัดส่วน)
+const faceTotal = bItems.reduce((s, bi) => s + bi.face_value, 0) || 1
+const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * bi.face_value / faceTotal)
+
+// Discount derive จาก subtotal - net (ไม่ใช่ proportional allocation)
+const biDiscount = r4(biLineSub - biNet)  // อาจติดลบได้ (กรณีสินค้าแถม)
+```
+**Bug เดิม:** `biLineSub = face_value * bundle_qty` (ลืม `bi.qty`) → subtotal ผิด, discount ผิด
+
+### 8.3 Transaction Status
+- `status = 'pending_approval'`  (ไม่ใช่ `'approval_pending'`) — มี check constraint ใน DB
+
+### 8.4 Cash Ratio
+```typescript
+const cashRatio = (cash + credit + transfer) / total  // ไม่รวม wallet
+// ใช้คำนวณ payment_cash / payment_deposit ต่อ item
+```
+
+---
+
+## 9. Approvals — service_balance Unit Value
+
+**ไฟล์:** `app/api/approvals/confirm/route.ts`
+
+### สูตรที่ถูก
+```typescript
+const getUnitValue = (item) => {
+  const net = item.net_amount > 0 ? item.net_amount : item.subtotal
+  return net / (item.qty || 1)
+  // net_amount มี discount ไปแล้ว — ห้ามหักซ้ำ
+}
+```
+**Bug เดิม:** มี `shareMap` หัก discount ซ้ำ → unit_value ต่ำกว่าจริง
+
+**ตัวอย่างค่าที่ถูก:**
+- FIL00102: 12,227.85 / 2 = **6,113.93**
+- BOT00101: 41,230.24 / 500 = **82.46**
+- ULT00101: 15,541.91 / 100 = **155.42**
+
+---
+
+## 10. Doctor Consult Pool Logic
+
+### 10.1 ConsultModal (pos/components/ConsultModal.tsx)
+- Pool = `Σ(item.netAmount × category_consult_rate)`
+- Rate lookup: `doctor_group_category_rates` (พิเศษ) → fallback `doctor_groups.consult_pct`
+- **unit ใน DB = `'pct'`** → ใช้ `isPct()` ไม่ใช่ `=== 'percent'`
+
+```typescript
+const isPct = (u: string) => ['pct', 'percent', '%'].includes((u ?? '').toLowerCase())
+const compute = (base: number) => isPct(unit) ? r2(base * val / 100) : r2(val)
+```
+
+### 10.2 DB Schema — Doctor Groups
+```
+clinic_staff.doctor_group_id → doctor_groups.id
+doctor_group_category_rates: { doctor_group_id, category_id, consult_value, consult_unit, df_value, df_unit }
+doctor_groups: { id, name, consult_pct, consult_unit, df_pct, df_unit, mode }
+```
+
+### 10.3 Net Amount ใน Consult Report
+- แสดงสัดส่วนหมอ = `item.net_amount × share_pct / 100`
+- ตัวอย่าง: net=12,227.85, share=50% → แสดง 6,113.93
+- Consult ฿ = `netAmount(doctor portion) × category_rate`
+
+### 10.4 Bundle Sub-items ใน Consult Modal
+- fetch `bundle_items(face_value, skus(category_id))` async เมื่อ bundle เข้า cart
+- Allocate net: `biNet = itemNet × bi.face_value / faceTotal`
+- ใช้ `category_id` ของ sub-item ไป lookup rate
+
+---
+
+## 11. Reports — Doctor Consult & DF
+
+### 11.1 Route Map
+| หน้า | Path |
+|------|------|
+| ค่ามือแพทย์ (Consult) | `/backend/reports/backoffice/doctor-consult` |
+| ค่ามือแพทย์ (DF) | `/backend/reports/backoffice/doctor-df` |
+
+### 11.2 Consult Row Generation
+```
+per (transaction_item × consult_doctor):
+  netAmount = item.net_amount × doctor.share_pct/100
+  rate      = doctor_group_category_rates[group][category] OR doctor_groups.consult_pct
+  amount    = isPct(unit) ? netAmount × val/100 : val (flat ฿)
+```
+
+### 11.3 DF Row Generation
+```
+per (job_order_item_task where staff_role='doctor'):
+  base   = service_balance.unit_value × job_order_items.qty_used
+  rate   = doctor_group_category_rates[group][sku.category_id] OR doctor_groups.df_pct
+  amount = isPct(unit) ? base × val/100 : val
+  txRef  → service_balance.transaction_id → transactions.transaction_no, receipt_no
+```
+
+### 11.4 Column Contract No.
+- ใช้ `tx.contract_no` (CC/CP prefix) ไม่ใช่ `transaction_no` (TX prefix)
+- ต้อง select `contract_no` จาก `transactions`
+
+### 11.5 BKK Datetime Formatter
+```typescript
+function fmtDatetime(iso: string | null): string {
+  if (!iso) return '—'
+  return new Date(iso).toLocaleString('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit',
+  })
+}
+```
+
+---
+
+## 12. OPD — Prevent Double Create (React StrictMode)
+
+**ไฟล์:** `app/(frontend)/frontend/opd/page.tsx`
+**สาเหตุ:** React StrictMode run `useEffect([])` 2 ครั้ง → race condition → 2 OPD records
+
+**Fix:**
+```typescript
+useEffect(() => {
+  const id = autoMemberIdRef.current
+  autoMemberIdRef.current = null  // clear ก่อน async ป้องกัน double-fire
+  if (!id) return
+  // ... fetch member → handleSelectMember
+}, [])
+```
+
+---
+
 ## 8. Prompt Template สั้น (สำหรับแก้เร็ว)
 
 ```
