@@ -97,37 +97,29 @@ export async function PATCH(
   }
 
   if (action === 'cancel') {
-    for (const item of joData.job_order_items) {
-      const { data: sb } = await supabase
-        .from('service_balance')
-        .select('qty_locked')
-        .eq('id', item.service_balance_id)
-        .single()
-      if (sb) {
-        await supabase.from('service_balance')
-          .update({ qty_locked: Math.max(0, sb.qty_locked - item.qty_used) })
-          .eq('id', item.service_balance_id)
-      }
+    // Atomic claim: WHERE status='pending' prevents double-cancel race
+    const { data: cancelClaimed } = await supabase
+      .from('job_orders')
+      .update({ status: 'cancelled' })
+      .eq('id', id)
+      .eq('status', 'pending')
+      .select('id')
+
+    if (!cancelClaimed || cancelClaimed.length === 0) {
+      return NextResponse.json({ error: 'Job order already processed' }, { status: 409 })
     }
-    await supabase.from('job_orders').update({ status: 'cancelled' }).eq('id', id)
+
+    for (const item of joData.job_order_items) {
+      await supabase.rpc('rpc_service_balance_qty_update', {
+        p_service_balance_id: item.service_balance_id,
+        p_qty_used_delta: 0,
+        p_qty_locked_delta: -item.qty_used,
+      })
+    }
     return NextResponse.json({ success: true })
   }
 
   // action === 'confirm'
-
-  // Consume qty: move from locked → used
-  for (const item of joData.job_order_items) {
-    const { data: sb } = await supabase
-      .from('service_balance')
-      .select('qty_used, qty_locked')
-      .eq('id', item.service_balance_id)
-      .single()
-    if (!sb) continue
-    await supabase.from('service_balance').update({
-      qty_used: sb.qty_used + item.qty_used,
-      qty_locked: Math.max(0, sb.qty_locked - item.qty_used),
-    }).eq('id', item.service_balance_id)
-  }
 
   // Build doctor auto-DF entries (snapshot rates at confirm time, multi-doctor)
   const doctorEntries: CommissionEntry[] = []
@@ -204,15 +196,32 @@ export async function PATCH(
     position: c.position ?? null,
   }))
 
+  // Atomic claim: WHERE status='pending' prevents double-confirm race.
+  // Status is committed first so only one request proceeds to side effects.
+  const { data: confirmClaimed } = await supabase
+    .from('job_orders')
+    .update({ status: 'finish', confirmed_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('status', 'pending')
+    .select('id')
+
+  if (!confirmClaimed || confirmClaimed.length === 0) {
+    return NextResponse.json({ error: 'Job order already processed' }, { status: 409 })
+  }
+
+  // Atomic qty update via RPC: GREATEST(0, qty+delta) — avoids read-modify-write race
+  for (const item of joData.job_order_items) {
+    await supabase.rpc('rpc_service_balance_qty_update', {
+      p_service_balance_id: item.service_balance_id,
+      p_qty_used_delta: item.qty_used,
+      p_qty_locked_delta: -item.qty_used,
+    })
+  }
+
   if (commissionRows.length > 0) {
     const { error: taskErr } = await supabase.from('job_order_item_tasks').insert(commissionRows)
     if (taskErr) return NextResponse.json({ error: 'Task insert failed: ' + taskErr.message }, { status: 500 })
   }
-
-  await supabase.from('job_orders').update({
-    status: 'finish',
-    confirmed_at: new Date().toISOString(),
-  }).eq('id', id)
 
   return NextResponse.json({ success: true })
 }

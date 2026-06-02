@@ -69,36 +69,22 @@ export async function POST(request: NextRequest) {
 
   const supabase = await createServerClient()
 
-  // Validate available qty per item
-  for (const item of items as { service_balance_id: string; qty: number }[]) {
-    const { data: sb } = await supabase
-      .from('service_balance')
-      .select('qty_total, qty_used, qty_locked')
-      .eq('id', item.service_balance_id)
-      .single()
+  const itemList = items as { service_balance_id: string; qty: number }[]
 
-    if (!sb) return NextResponse.json({ error: 'Service balance not found' }, { status: 400 })
-    const available = sb.qty_total - sb.qty_used - sb.qty_locked
-    if (available < item.qty) {
-      return NextResponse.json({ error: `จำนวนบริการไม่เพียงพอ (คงเหลือ ${available})` }, { status: 400 })
-    }
-  }
-
-  // Generate job_order_no
+  // Generate job_order_no via atomic, self-seeding DB sequence (no read-then-+1 race)
   const { data: branch } = await supabase.from('branches').select('code').eq('id', branch_id).single()
   const branchCode = branch?.code ?? 'XX'
   const now = new Date()
   const yyyy = now.getFullYear().toString()
   const mm = String(now.getMonth() + 1).padStart(2, '0')
   const key = `JO${branchCode}${yyyy}${mm}`
-  const { data: last } = await supabase
-    .from('job_orders')
-    .select('job_order_no')
-    .like('job_order_no', `${key}%`)
-    .order('job_order_no', { ascending: false })
-    .limit(1)
-  const lastNum = last && last.length > 0 ? parseInt(last[0].job_order_no.replace(key, '')) || 0 : 0
-  const jobOrderNo = `${key}${String(lastNum + 1).padStart(5, '0')}`
+  const { data: seq, error: seqErr } = await supabase.rpc('next_doc_no', {
+    p_key: key,
+    p_table: 'job_orders',
+    p_col: 'job_order_no',
+  })
+  if (seqErr) return NextResponse.json({ error: seqErr.message }, { status: 500 })
+  const jobOrderNo = `${key}${String(seq).padStart(5, '0')}`
 
   const doctorIdsList = (doctor_ids as string[] | undefined) ?? []
   const primaryDoctorId = doctorIdsList[0] ?? null
@@ -121,19 +107,94 @@ export async function POST(request: NextRequest) {
 
   const joId = jo.id
 
-  // Insert items + lock service_balance
-  for (const item of items as { service_balance_id: string; qty: number }[]) {
-    await supabase.from('job_order_items').insert({
-      job_order_id: joId,
-      service_balance_id: item.service_balance_id,
-      qty_used: item.qty,
+  // Batch-fetch SKU snapshot data for all items in one query (avoids N×4 JOINs per item).
+  // Nested selects follow the FK chain: service_balance → skus → categories/groups/types.
+  const sbIds = itemList.map(i => i.service_balance_id)
+  const { data: sbRows } = await supabase
+    .from('service_balance')
+    .select(`
+      id, sku_id, bundle_id,
+      skus(
+        name, service_id,
+        sku_categories(name),
+        sku_groups(name),
+        sku_types(name)
+      )
+    `)
+    .in('id', sbIds)
+
+  // Collect unique bundle_ids so we can snapshot bundle_code (= bundle SKU's service_id)
+  const bundleIds = [...new Set(
+    (sbRows ?? []).map(r => r.bundle_id).filter((id): id is string => !!id)
+  )]
+  const { data: bundleSkus } = bundleIds.length > 0
+    ? await supabase.from('skus').select('id, service_id').in('id', bundleIds)
+    : { data: [] as { id: string; service_id: string }[] }
+  const bundleCodeMap = new Map((bundleSkus ?? []).map(b => [b.id, b.service_id]))
+
+  // Build lookup map: service_balance_id → snapshot fields
+  type SkuSnap = {
+    sku_id: string | null
+    sku_name: string | null
+    service_id: string | null
+    category_name: string | null
+    group_name: string | null
+    type_name: string | null
+    bundle_id: string | null
+    bundle_code: string | null
+  }
+  const sbSnapMap = new Map<string, SkuSnap>()
+  for (const sb of sbRows ?? []) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const sku = sb.skus as any
+    sbSnapMap.set(sb.id, {
+      sku_id:        sb.sku_id ?? null,
+      sku_name:      sku?.name ?? null,
+      service_id:    sku?.service_id ?? null,
+      category_name: sku?.sku_categories?.name ?? null,
+      group_name:    sku?.sku_groups?.name ?? null,
+      type_name:     sku?.sku_types?.name ?? null,
+      bundle_id:     sb.bundle_id ?? null,
+      bundle_code:   sb.bundle_id ? (bundleCodeMap.get(sb.bundle_id) ?? null) : null,
     })
-    const { data: sb } = await supabase.from('service_balance').select('qty_locked').eq('id', item.service_balance_id).single()
-    if (sb) {
-      await supabase.from('service_balance')
-        .update({ qty_locked: sb.qty_locked + item.qty })
-        .eq('id', item.service_balance_id)
+  }
+
+  // Atomic check-and-lock per item via RPC. Each call does a single
+  // UPDATE ... WHERE available >= qty under a row lock, so two concurrent
+  // job orders can never over-lock past real quota (closes the TOCTOU gap).
+  // On any insufficient item we roll back: release prior locks + delete the JO.
+  const lockedItems: { service_balance_id: string; qty: number }[] = []
+  for (const item of itemList) {
+    const { data: ok, error: lockErr } = await supabase.rpc('rpc_service_balance_lock', {
+      p_service_balance_id: item.service_balance_id,
+      p_qty: item.qty,
+    })
+    if (lockErr || ok !== true) {
+      for (const done of lockedItems) {
+        await supabase.rpc('rpc_service_balance_qty_update', {
+          p_service_balance_id: done.service_balance_id,
+          p_qty_used_delta: 0,
+          p_qty_locked_delta: -done.qty,
+        })
+      }
+      await supabase.from('job_orders').delete().eq('id', joId)
+      return NextResponse.json({ error: 'จำนวนบริการไม่เพียงพอ' }, { status: 409 })
     }
+    lockedItems.push(item)
+    const snap = sbSnapMap.get(item.service_balance_id)
+    await supabase.from('job_order_items').insert({
+      job_order_id:      joId,
+      service_balance_id: item.service_balance_id,
+      qty_used:          item.qty,
+      sku_id:            snap?.sku_id        ?? null,
+      sku_name:          snap?.sku_name      ?? null,
+      service_id:        snap?.service_id    ?? null,
+      category_name:     snap?.category_name ?? null,
+      group_name:        snap?.group_name    ?? null,
+      type_name:         snap?.type_name     ?? null,
+      bundle_id:         snap?.bundle_id     ?? null,
+      bundle_code:       snap?.bundle_code   ?? null,
+    })
   }
 
   // Insert doctors (multi-doctor junction)

@@ -310,7 +310,7 @@ export default function PosPage() {
       const newStaff: CartItem['staff'] = [...nonSalesStaff]
       if (assignment) {
         assignment.salespeople.forEach(p => {
-          newStaff.push({ staffId: null, staffName: p.username, role: 'sales', sharePct: p.sharePct, amount: r4(lineTotal * p.sharePct / 100), agencyId: null })
+          newStaff.push({ staffId: p.userId ?? null, staffName: p.username, role: 'sales', sharePct: p.sharePct, amount: r4(lineTotal * p.sharePct / 100), agencyId: null })
         })
         assignment.agencies.forEach(a => {
           newStaff.push({ staffId: null, staffName: a.agencyName, role: 'agency', sharePct: a.sharePct, amount: r4(lineTotal * a.sharePct / 100), agencyId: a.agencyId })
@@ -371,6 +371,7 @@ export default function PosPage() {
 
   // Confirm
   const handleConfirm = async () => {
+    if (saving) return
     if (!selectedMember) { setError('กรุณาเลือกสมาชิก'); return }
     if (cart.length === 0) { setError('ไม่มีรายการในตะกร้า'); return }
     if (!selectedBranch) { setError('ยังไม่ได้เลือกสาขา'); return }
@@ -381,6 +382,7 @@ export default function PosPage() {
       setError(`ยอดเงินมัดจำไม่เพียงพอ (มี ฿${fmt(walletBalance)} / จ่าย ฿${fmt(totalWalletPay)})`); return
     }
     setError(''); setSaving(true)
+    try {
     const sb = createClient()
     const { data: auth } = await sb.auth.getUser()
     const userId = auth.user?.id ?? null
@@ -633,7 +635,11 @@ export default function PosPage() {
     if (handleDbError(payErr, 'บันทึก Payments')) { setSaving(false); return }
 
     setSavedTx({ contractNo, total, memberName: `${selectedMember.first_name} ${selectedMember.last_name}` })
-    setSaving(false)
+    } catch (err) {
+      handleDbError(err, 'บันทึกการขาย')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const handleNewSale = () => {
@@ -670,6 +676,11 @@ export default function PosPage() {
 
   return (
     <>
+      {saving && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold text-gray-700 shadow-lg">กำลังบันทึก...</div>
+        </div>
+      )}
       {showMemberModal && <MemberPickerModal selected={selectedMember} onSelect={setSelectedMember} onClose={() => setShowMemberModal(false)} />}
       {showBranchModal && <BranchModal splits={branchSplits} allBranches={allBranches} total={total} onChange={setBranchSplits} onClose={() => setShowBranchModal(false)} />}
       {showConsultModal && <ConsultModal consults={consultEntries} allDoctors={allStaff.filter(s => s.role === 'doctor')} consultItems={consultItems} doctorGroupRates={doctorGroupRates} doctorGroupDefaults={doctorGroupDefaults} onChange={setConsultEntries} onClose={() => setShowConsultModal(false)} />}

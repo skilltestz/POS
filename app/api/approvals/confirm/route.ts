@@ -32,10 +32,16 @@ async function generateNo(
   const yyyy = now.getFullYear().toString()
   const mm = String(now.getMonth() + 1).padStart(2, '0')
   const key = `${prefix}${branchCode}${yyyy}${mm}`
+  // Atomic, self-seeding sequence at the DB layer — guarantees no duplicate numbers
+  // even when multiple approvals are confirmed in the same instant.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data } = await (admin as any).from('transactions').select(col).like(col, `${key}%`).order(col, { ascending: false }).limit(1)
-  const lastNum = data && data.length > 0 ? parseInt((data[0][col] as string).replace(key, '')) || 0 : 0
-  return `${key}${String(lastNum + 1).padStart(5, '0')}`
+  const { data, error } = await (admin as any).rpc('next_doc_no', {
+    p_key: key,
+    p_table: 'transactions',
+    p_col: col,
+  })
+  if (error) throw new Error(`next_doc_no(${col}) failed: ${error.message}`)
+  return `${key}${String(data).padStart(5, '0')}`
 }
 
 export async function POST(request: NextRequest) {
@@ -72,7 +78,10 @@ export async function POST(request: NextRequest) {
   const branchCode = txData.branches?.code ?? 'XX'
 
   const allItems = txData.transaction_items ?? []
-  // unit_value = net_amount / qty — net_amount already reflects discount allocation per item
+  // unit_value = net_amount / qty — net_amount already reflects discount allocation per item.
+  // Keep full precision: service_balance.unit_value is numeric(18,6), so the DB retains 6dp.
+  // Rounding to 2dp here would make unit_value × qty drift from net_amount when the patient
+  // redeems sessions later (e.g. 100/3 → 33.33 × 3 = 99.99, losing ฿0.01).
   const getUnitValue = (item: TxItem): number => {
     const net = item.net_amount > 0 ? item.net_amount : item.subtotal
     const qty = item.qty > 0 ? item.qty : 1
@@ -100,19 +109,17 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const [invoiceNo, receiptNo] = await Promise.all([
+  const [invoiceNo, receiptNo, approverRes] = await Promise.all([
     generateNo(admin, 'invoice_no', 'IV', branchCode),
     generateNo(admin, 'receipt_no', receiptPrefix, branchCode),
+    supabase.from('users').select('username').eq('id', caller.id).single(),
   ])
+  const approverUsername = approverRes.data?.username ?? ''
 
-  const { data: approverUser } = await supabase
-    .from('users')
-    .select('username')
-    .eq('id', caller.id)
-    .single()
-
-  // Confirm transaction
-  const { error: updateErr } = await supabase
+  // Atomic claim: status pending_approval → confirmed.
+  // .eq('status','pending_approval') in WHERE ensures only one concurrent request wins;
+  // empty .select() result means another request already confirmed → return 409.
+  const { data: claimed } = await supabase
     .from('transactions')
     .update({
       status: 'confirmed',
@@ -120,11 +127,15 @@ export async function POST(request: NextRequest) {
       receipt_no: receiptNo,
       approved_by: caller.id,
       approved_at: new Date().toISOString(),
-      approved_by_username: approverUser?.username ?? '',
+      approved_by_username: approverUsername,
     })
     .eq('id', transaction_id)
+    .eq('status', 'pending_approval')
+    .select('id')
 
-  if (updateErr) return NextResponse.json({ error: updateErr.message }, { status: 500 })
+  if (!claimed || claimed.length === 0) {
+    return NextResponse.json({ error: 'Transaction already confirmed' }, { status: 409 })
+  }
 
   // Populate service_balance and deposit_wallets per item
   const items = txData.transaction_items ?? []
@@ -165,7 +176,7 @@ export async function POST(request: NextRequest) {
       }
 
     } else if (item.sku_kind === 'deposit') {
-      // Top-up: use SKU received_value if set, else fall back to discount-adjusted net
+      // Top-up: use SKU received_value if set, else net_amount (already discount-adjusted per item)
       const { data: skuRow } = await supabase
         .from('skus')
         .select('received_value')
@@ -173,105 +184,29 @@ export async function POST(request: NextRequest) {
         .single()
 
       const rawNet = item.net_amount > 0 ? item.net_amount : item.subtotal
-      const discountedNet = Math.max(0, rawNet - (shareMap.get(item.id) ?? 0))
       const topUpAmount = (skuRow?.received_value != null && skuRow.received_value > 0)
-        ? skuRow.received_value * item.qty
-        : discountedNet
+        ? Math.round(skuRow.received_value * item.qty * 100) / 100
+        : Math.round(rawNet * 100) / 100
 
-      const { data: wallet } = await (admin as any)
-        .from('deposit_wallets')
-        .select('id, balance')
-        .eq('member_id', txData.member_id)
-        .single()
-
-      if (wallet) {
-        await (admin as any)
-          .from('deposit_wallets')
-          .update({ balance: (wallet.balance ?? 0) + topUpAmount, updated_at: new Date().toISOString() })
-          .eq('id', wallet.id)
-        await (admin as any).from('deposit_transactions').insert({
-          wallet_id: wallet.id,
-          member_id: txData.member_id,
-          transaction_id,
-          type: 'topup',
-          amount: topUpAmount,
-          remaining_amount: topUpAmount,
-        })
-      } else {
-        const { data: newWallet } = await (admin as any)
-          .from('deposit_wallets')
-          .insert({ member_id: txData.member_id, balance: topUpAmount })
-          .select('id')
-          .single()
-        if (newWallet) {
-          await (admin as any).from('deposit_transactions').insert({
-            wallet_id: newWallet.id,
-            member_id: txData.member_id,
-            transaction_id,
-            type: 'topup',
-            amount: topUpAmount,
-            remaining_amount: topUpAmount,
-          })
-        }
-      }
+      // Atomic upsert via RPC: INSERT ON CONFLICT (member_id) on deposit_wallets + credit log
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (admin as any).rpc('rpc_wallet_topup', {
+        p_member_id: txData.member_id,
+        p_transaction_id: transaction_id,
+        p_amount: topUpAmount,
+      })
       // sku_kind='product' → skip
     }
   }
 
-  // FIFO wallet deduction — runs after all item processing
-  const walletPayments = (payments ?? []).filter(p => p.channel_type === 'wallet')
-  if (walletPayments.length > 0 && txData.member_id) {
-    const totalDebit = walletPayments.reduce((s, p) => s + (p.amount ?? 0), 0)
-
-    if (totalDebit > 0) {
-      // Fetch all active credit rows for this member, oldest first (FIFO)
-      const { data: creditRows } = await (admin as any)
-        .from('deposit_transactions')
-        .select('id, wallet_id, remaining_amount')
-        .eq('member_id', txData.member_id)
-        .eq('type', 'topup')
-        .gt('remaining_amount', 0)
-        .order('created_at', { ascending: true })
-
-      const { data: wallet } = await (admin as any)
-        .from('deposit_wallets')
-        .select('id, balance')
-        .eq('member_id', txData.member_id)
-        .single()
-
-      if (wallet) {
-        await (admin as any)
-          .from('deposit_wallets')
-          .update({ balance: Math.max(0, (wallet.balance ?? 0) - totalDebit), updated_at: new Date().toISOString() })
-          .eq('id', wallet.id)
-      }
-
-      // Record debit log linked to this transaction
-      const walletId = wallet?.id ?? (creditRows?.[0]?.wallet_id ?? '')
-      if (walletId) {
-        await (admin as any).from('deposit_transactions').insert({
-          wallet_id: walletId,
-          member_id: txData.member_id,
-          transaction_id,
-          type: 'usage',
-          amount: totalDebit,
-          remaining_amount: null,
-        })
-      }
-
-      // FIFO: reduce remaining_amount on credit rows, oldest first
-      let left = totalDebit
-      for (const row of (creditRows ?? [])) {
-        if (left <= 0) break
-        const avail = row.remaining_amount ?? 0
-        const deduct = Math.min(avail, left)
-        await (admin as any)
-          .from('deposit_transactions')
-          .update({ remaining_amount: avail - deduct })
-          .eq('id', row.id)
-        left -= deduct
-      }
-    }
+  // FIFO wallet deduction via RPC: FOR UPDATE lock on deposit_wallets row + idempotency guard
+  if (totalWalletPay > 0 && txData.member_id) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (admin as any).rpc('rpc_wallet_deduct', {
+      p_member_id: txData.member_id,
+      p_transaction_id: transaction_id,
+      p_amount: totalWalletPay,
+    })
   }
 
   // Compute and store consult fees via doctor groups
@@ -322,7 +257,7 @@ export async function POST(request: NextRequest) {
 
     // Largest Remainder Method: split txTotal by share_pct
     const floored = consultRows.map(r => Math.floor(txTotalAmount * r.share_pct / 100 * 100) / 100)
-    const sumFloored = floored.reduce((a, b) => a + b, 0)
+    const sumFloored = Math.round(floored.reduce((a, b) => a + b, 0) * 100) / 100
     const remainder = Math.round((txTotalAmount - sumFloored) * 100) / 100
     let maxIdx = 0
     consultRows.forEach((r, i) => { if (r.share_pct > consultRows[maxIdx].share_pct) maxIdx = i })

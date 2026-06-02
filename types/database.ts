@@ -1006,6 +1006,7 @@ export type Database = {
           id: string
           job_order_id: string
           job_order_item_id: string
+          position: number | null
           staff_id: string
           staff_role: string
           task_amount: number
@@ -1018,6 +1019,7 @@ export type Database = {
           id?: string
           job_order_id: string
           job_order_item_id: string
+          position?: number | null
           staff_id: string
           staff_role: string
           task_amount?: number
@@ -1030,6 +1032,7 @@ export type Database = {
           id?: string
           job_order_id?: string
           job_order_item_id?: string
+          position?: number | null
           staff_id?: string
           staff_role?: string
           task_amount?: number
@@ -1067,24 +1070,66 @@ export type Database = {
           },
         ]
       }
+      job_order_doctors: {
+        Row: {
+          id: string
+          job_order_id: string
+          staff_id: string
+        }
+        Insert: {
+          id?: string
+          job_order_id: string
+          staff_id: string
+        }
+        Update: {
+          id?: string
+          job_order_id?: string
+          staff_id?: string
+        }
+        Relationships: []
+      }
       job_order_items: {
         Row: {
           id: string
           job_order_id: string
           qty_used: number
           service_balance_id: string
+          sku_id: string | null
+          sku_name: string | null
+          service_id: string | null
+          category_name: string | null
+          group_name: string | null
+          type_name: string | null
+          bundle_id: string | null
+          bundle_code: string | null
         }
         Insert: {
           id?: string
           job_order_id: string
           qty_used?: number
           service_balance_id: string
+          sku_id?: string | null
+          sku_name?: string | null
+          service_id?: string | null
+          category_name?: string | null
+          group_name?: string | null
+          type_name?: string | null
+          bundle_id?: string | null
+          bundle_code?: string | null
         }
         Update: {
           id?: string
           job_order_id?: string
           qty_used?: number
           service_balance_id?: string
+          sku_id?: string | null
+          sku_name?: string | null
+          service_id?: string | null
+          category_name?: string | null
+          group_name?: string | null
+          type_name?: string | null
+          bundle_id?: string | null
+          bundle_code?: string | null
         }
         Relationships: [
           {
@@ -2991,6 +3036,11 @@ export type Database = {
       generate_invoice_no: { Args: never; Returns: string }
       generate_job_order_no: { Args: never; Returns: string }
       generate_receipt_no: { Args: never; Returns: string }
+      next_doc_no: { Args: { p_key: string; p_table: string; p_col: string }; Returns: number }
+      rpc_service_balance_lock: { Args: { p_service_balance_id: string; p_qty: number }; Returns: boolean }
+      rpc_service_balance_qty_update: { Args: { p_service_balance_id: string; p_qty_used_delta: number; p_qty_locked_delta: number }; Returns: undefined }
+      rpc_wallet_topup: { Args: { p_member_id: string; p_transaction_id: string; p_amount: number }; Returns: undefined }
+      rpc_wallet_deduct: { Args: { p_member_id: string; p_transaction_id: string; p_amount: number }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

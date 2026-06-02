@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { ChevronLeft, Save, Plus, X as XIcon } from 'lucide-react'
 import type { Tables } from '@/types/database'
 import { useBranch } from '@/lib/branch-context'
+import { useAlert } from '@/lib/alert-context'
 
 type Branch = Tables<'branches'>
 type DropdownConfig = Tables<'dropdown_configs'>
@@ -150,20 +151,15 @@ function buildDatePrefix(branchCode: string): string {
 
 async function generateMemberCode(supabase: ReturnType<typeof import('@/lib/supabase-browser').createClient>, branchCode: string): Promise<string> {
   const prefix = buildDatePrefix(branchCode)
-  const { data } = await supabase
-    .from('members')
-    .select('member_code')
-    .like('member_code', `${prefix}%`)
-    .order('member_code', { ascending: false })
-    .limit(1)
-
-  let seq = 1
-  if (data && data.length > 0) {
-    const last = data[0].member_code.slice(prefix.length)
-    const n = parseInt(last)
-    if (!isNaN(n)) seq = n + 1
-  }
-  return `${prefix}${String(seq).padStart(5, '0')}`
+  // Atomic, self-seeding sequence at the DB layer — prevents duplicate HN/member_code
+  // when two staff register members at the same instant.
+  const { data, error } = await supabase.rpc('next_doc_no', {
+    p_key: prefix,
+    p_table: 'members',
+    p_col: 'member_code',
+  })
+  if (error) throw error
+  return `${prefix}${String(data).padStart(5, '0')}`
 }
 
 function buildPhone(field: PhoneField): string | null {
@@ -301,6 +297,7 @@ export default function NewMemberPage() {
   const [dropdowns, setDropdowns] = useState<Record<string, DropdownConfig[]>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const { handleDbError } = useAlert()
 
   useEffect(() => {
     const supabase = createClient()
@@ -359,6 +356,7 @@ export default function NewMemberPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (saving) return
     // DOB year alert
     if (form.dob_year && parseInt(form.dob_year) > 2100) {
       alert('ปีเกิดไม่ถูกต้อง (เกิน ค.ศ. 2100)')
@@ -419,6 +417,7 @@ export default function NewMemberPage() {
       router.push('/frontend/customers')
       router.refresh()
     } catch (e: unknown) {
+      handleDbError(e, 'สร้างลูกค้าใหม่')
       setError(e instanceof Error ? e.message : 'เกิดข้อผิดพลาด')
     } finally {
       setSaving(false)
@@ -431,6 +430,11 @@ export default function NewMemberPage() {
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
+      {saving && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold text-gray-700 shadow-lg">กำลังบันทึก...</div>
+        </div>
+      )}
       <div className="border-b bg-white px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button

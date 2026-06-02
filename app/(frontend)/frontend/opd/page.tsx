@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase-browser'
 import { Plus, XCircle, ClipboardPlus, X, Clock, ChevronRight, ChevronLeft, CheckCircle2, Search } from 'lucide-react'
 import { useBranch } from '@/lib/branch-context'
+import { useAlert } from '@/lib/alert-context'
 
 // ─── Interfaces ────────────────────────────────────────────────────────────────
 interface Member {
@@ -252,6 +253,7 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [saving, setSaving] = useState(false)
   const [completing, setCompleting] = useState(false)
+  const { handleDbError } = useAlert()
 
   // Void state
   const [voidReason, setVoidReason] = useState('ไม่สะดวกรอ')
@@ -340,48 +342,66 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
   }
 
   const saveHistory = async () => {
+    if (saving) return
     setSaving(true)
-    const supabase = createClient()
+    try {
+      const supabase = createClient()
 
-    // Sync opd_visit_purposes: insert added, delete removed
-    const added = [...selected].filter(p => !savedPurposes.has(p))
-    const removed = [...savedPurposes].filter(p => !selected.has(p))
-    if (added.length > 0) {
-      await supabase.from('opd_visit_purposes').insert(added.map(p => ({ opd_visit_id: visit.id, purpose: p })))
+      // Sync opd_visit_purposes: insert added, delete removed
+      const added = [...selected].filter(p => !savedPurposes.has(p))
+      const removed = [...savedPurposes].filter(p => !selected.has(p))
+      if (added.length > 0) {
+        await supabase.from('opd_visit_purposes').insert(added.map(p => ({ opd_visit_id: visit.id, purpose: p })))
+      }
+      if (removed.length > 0) {
+        await supabase.from('opd_visit_purposes').delete().eq('opd_visit_id', visit.id).in('purpose', removed)
+      }
+
+      // Keep legacy single visit_purpose = first selected (badge/report backward-compat)
+      const firstPurpose = PURPOSE_KEYS.find(k => selected.has(k)) ?? null
+      await supabase.from('opd_visits')
+        .update({ visit_purpose: firstPurpose, chief_complaint: note.trim() || null })
+        .eq('id', visit.id)
+
+      setSavedPurposes(new Set(selected))
+      onRefresh()
+      setView('main')
+    } catch (err) {
+      handleDbError(err, 'บันทึกประวัติ OPD')
+    } finally {
+      setSaving(false)
     }
-    if (removed.length > 0) {
-      await supabase.from('opd_visit_purposes').delete().eq('opd_visit_id', visit.id).in('purpose', removed)
-    }
-
-    // Keep legacy single visit_purpose = first selected (badge/report backward-compat)
-    const firstPurpose = PURPOSE_KEYS.find(k => selected.has(k)) ?? null
-    await supabase.from('opd_visits')
-      .update({ visit_purpose: firstPurpose, chief_complaint: note.trim() || null })
-      .eq('id', visit.id)
-
-    setSavedPurposes(new Set(selected))
-    setSaving(false)
-    onRefresh()
-    setView('main')
   }
 
   const completeVisit = async () => {
+    if (completing) return
     setCompleting(true)
-    await createClient().from('opd_visits')
-      .update({ status: 'completed', completed_at: new Date().toISOString(), completed_by_username: editorUsername || null })
-      .eq('id', visit.id)
-    setCompleting(false)
-    onUpdated()
+    try {
+      await createClient().from('opd_visits')
+        .update({ status: 'completed', completed_at: new Date().toISOString(), completed_by_username: editorUsername || null })
+        .eq('id', visit.id)
+      onUpdated()
+    } catch (err) {
+      handleDbError(err, 'ปิด Visit')
+    } finally {
+      setCompleting(false)
+    }
   }
 
   const confirmVoid = async () => {
+    if (voiding) return
     setVoiding(true)
-    const reason = voidReason === 'อื่นๆ' ? (voidOther.trim() || 'อื่นๆ') : voidReason
-    await createClient().from('opd_visits')
-      .update({ status: 'void', void_reason: reason, cancelled_at: new Date().toISOString() })
-      .eq('id', visit.id)
-    setVoiding(false)
-    onVoided()
+    try {
+      const reason = voidReason === 'อื่นๆ' ? (voidOther.trim() || 'อื่นๆ') : voidReason
+      await createClient().from('opd_visits')
+        .update({ status: 'void', void_reason: reason, cancelled_at: new Date().toISOString() })
+        .eq('id', visit.id)
+      onVoided()
+    } catch (err) {
+      handleDbError(err, 'Void Visit')
+    } finally {
+      setVoiding(false)
+    }
   }
 
   // ── Void view ────────────────────────────────────────────────────────────────
@@ -591,6 +611,11 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
   // ── Main view ────────────────────────────────────────────────────────────────
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center px-4">
+      {(saving || completing) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold text-gray-700 shadow-lg">กำลังบันทึก...</div>
+        </div>
+      )}
       <div className="w-full max-w-sm bg-white rounded-2xl shadow-2xl overflow-hidden">
         <div className="flex items-start justify-between p-5 pb-3">
           <div className="flex items-center gap-3">

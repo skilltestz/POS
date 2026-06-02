@@ -31,11 +31,29 @@ function LoginForm() {
     setLoading(true)
 
     try {
+      // Brute-force guard: block before hitting auth if too many recent failures
+      const check = await fetch('/api/auth/login-attempt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, action: 'check' }),
+      })
+      if (check.status === 429) {
+        const body = await check.json().catch(() => ({}))
+        setError(body.error ?? 'พยายามเข้าสู่ระบบผิดเกินกำหนด กรุณารอสักครู่')
+        return
+      }
+
       const supabase = createClient()
       const email = `${username.trim().toLowerCase()}@${AUTH_DOMAIN}`
       const { error: authError } = await supabase.auth.signInWithPassword({ email, password })
 
       if (authError) {
+        // Record the failed attempt so repeated tries trip the limit
+        await fetch('/api/auth/login-attempt', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, action: 'record', success: false }),
+        }).catch(() => {})
         setError('อีเมลหรือรหัสผ่านไม่ถูกต้อง')
         return
       }

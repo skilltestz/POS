@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase-browser'
 import { Search, X, Plus, Minus, UserCheck, Users, ClipboardList, Clock, XCircle, ChevronRight, AlertTriangle } from 'lucide-react'
 import CommissionModal, { type CommissionEntry } from './CommissionModal'
 import { useBranch } from '@/lib/branch-context'
+import { useAlert } from '@/lib/alert-context'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -243,6 +244,7 @@ function JobOrdersPageInner() {
   const [notes, setNotes] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
+  const { handleDbError } = useAlert()
 
   // Pending list
   const [pendingJOs, setPendingJOs] = useState<JobOrder[]>([])
@@ -366,24 +368,30 @@ function JobOrdersPageInner() {
   }
 
   const handleCreate = async () => {
+    if (creating) return
     if (!selectedMember || !selectedBranchId || Object.keys(selectedItems).length === 0) return
     setCreating(true)
     setCreateError('')
-    const items = Object.entries(selectedItems).map(([service_balance_id, qty]) => ({ service_balance_id, qty }))
-    const res = await fetch('/api/job-orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ member_id: selectedMember.id, branch_id: selectedBranchId, doctor_ids: selectedDoctors, therapist_ids: selectedTherapists, items, notes: notes.trim() || null }),
-    })
-    const data = await res.json()
-    setCreating(false)
-    if (!res.ok) { setCreateError(data.error ?? 'เกิดข้อผิดพลาด'); return }
-    clearMember()
-    setSelectedDoctors([])
-    setSelectedTherapists([])
-    setNotes('')
-    setMainTab('pending')
-    loadPending()
+    try {
+      const items = Object.entries(selectedItems).map(([service_balance_id, qty]) => ({ service_balance_id, qty }))
+      const res = await fetch('/api/job-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member_id: selectedMember.id, branch_id: selectedBranchId, doctor_ids: selectedDoctors, therapist_ids: selectedTherapists, items, notes: notes.trim() || null }),
+      })
+      const data = await res.json()
+      if (!res.ok) { setCreateError(data.error ?? 'เกิดข้อผิดพลาด'); return }
+      clearMember()
+      setSelectedDoctors([])
+      setSelectedTherapists([])
+      setNotes('')
+      setMainTab('pending')
+      loadPending()
+    } catch (err) {
+      handleDbError(err, 'สร้าง Job Order')
+    } finally {
+      setCreating(false)
+    }
   }
 
   const loadPending = async () => {
@@ -402,41 +410,65 @@ function JobOrdersPageInner() {
   const expiredPending = pendingJOs.filter(jo => isExpired(jo.created_at))
 
   const handleConfirm = async (commissions: CommissionEntry[]) => {
+    if (acting) return
     if (!detailJO) return
     setActing(true)
-    const res = await fetch(`/api/job-orders/${detailJO.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'confirm', commissions }),
-    })
-    setActing(false)
-    if (res.ok) {
-      setDetailJO(null)
-      setConfirmMode('idle')
-      setConfirmOpen(false)
-      loadPending()
-    } else {
-      const data = await res.json().catch(() => ({ error: 'Confirm failed' }))
-      alert(`Confirm ไม่สำเร็จ: ${data.error ?? res.statusText}`)
+    try {
+      const res = await fetch(`/api/job-orders/${detailJO.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'confirm', commissions }),
+      })
+      if (res.ok) {
+        setDetailJO(null)
+        setConfirmMode('idle')
+        setConfirmOpen(false)
+        loadPending()
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Confirm failed' }))
+        handleDbError(data.error ?? res.statusText, 'ยืนยัน Job Order')
+      }
+    } catch (err) {
+      handleDbError(err, 'ยืนยัน Job Order')
+    } finally {
+      setActing(false)
     }
   }
 
   const handleCancel = async () => {
+    if (acting) return
     if (!detailJO) return
     setActing(true)
-    const res = await fetch(`/api/job-orders/${detailJO.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'cancel' }),
-    })
-    setActing(false)
-    if (res.ok) { setDetailJO(null); setConfirmMode('idle'); loadPending() }
+    try {
+      const res = await fetch(`/api/job-orders/${detailJO.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'cancel' }),
+      })
+      if (res.ok) {
+        setDetailJO(null)
+        setConfirmMode('idle')
+        loadPending()
+      } else {
+        const data = await res.json().catch(() => ({ error: 'Cancel failed' }))
+        handleDbError(data.error ?? res.statusText, 'ยกเลิก Job Order')
+      }
+    } catch (err) {
+      handleDbError(err, 'ยกเลิก Job Order')
+    } finally {
+      setActing(false)
+    }
   }
 
   const selectedCount = Object.keys(selectedItems).length
 
   return (
     <div className="p-4 max-w-2xl mx-auto">
+      {(creating || acting) && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold text-gray-700 shadow-lg">กำลังบันทึก...</div>
+        </div>
+      )}
       {/* Header */}
       <div className="flex items-center gap-3 mb-5">
         <div className="p-2 bg-violet-100 rounded-xl"><ClipboardList size={20} className="text-violet-600" /></div>
