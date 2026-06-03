@@ -140,12 +140,14 @@ export default function BackendDashboard() {
 
         // ── 2. Parallel: items + payments ─────────────────────────────────
         const needItems =
-          vis.has('revenue_seller') || vis.has('revenue_branch_alloc') ||
+          vis.has('revenue_seller') ||
           vis.has('service_category_chart') || vis.has('service_category_pie') ||
           vis.has('product_category_chart')
         const needPayments =
           vis.has('branch_cash_performance') || vis.has('revenue_payment_breakdown') ||
           vis.has('revenue_trend_line')
+        const needBranchAllocs =
+          vis.has('revenue_branch_alloc') || vis.has('branch_cash_performance')
 
         type ItemRow = {
           id: string; transaction_id: string
@@ -153,8 +155,9 @@ export default function BackendDashboard() {
           category_name: string; sku_kind: string; payment_cash: number
         }
         type PayRow = { transaction_id: string; channel_type: string; amount: number }
+        type BranchAllocRow = { transaction_id: string; branch_name: string; share_pct: number }
 
-        const [itemResult, payResult] = await Promise.all([
+        const [itemResult, payResult, branchAllocResult] = await Promise.all([
           needItems
             ? sb.from('transaction_items')
                 .select('id, transaction_id, net_amount, subtotal, category_name, sku_kind, payment_cash')
@@ -166,10 +169,23 @@ export default function BackendDashboard() {
                 .in('transaction_id', txIds)
                 .not('is_complimentary', 'eq', true)
             : Promise.resolve({ data: null as PayRow[] | null }),
+          needBranchAllocs
+            ? sb.from('transaction_branches')
+                .select('transaction_id, branch_name, share_pct')
+                .in('transaction_id', txIds)
+            : Promise.resolve({ data: null as BranchAllocRow[] | null }),
         ])
 
         const items = (itemResult.data ?? []) as ItemRow[]
         const payments = (payResult.data ?? []) as PayRow[]
+        const branchAllocs = (branchAllocResult.data ?? []) as BranchAllocRow[]
+
+        // Group branchAllocs by txId once — reused by both branch_alloc and branch_cash
+        const branchAllocByTx = new Map<string, BranchAllocRow[]>()
+        for (const b of branchAllocs) {
+          const arr = branchAllocByTx.get(b.transaction_id) ?? []
+          arr.push(b); branchAllocByTx.set(b.transaction_id, arr)
+        }
 
         // ── 3. Process items ───────────────────────────────────────────────
 
@@ -241,51 +257,52 @@ export default function BackendDashboard() {
           )
         }
 
-        // Branch alloc
+        // Branch alloc (total × share_pct)
         if (vis.has('revenue_branch_alloc')) {
-          type BranchAllocRow = { branch_name: string; share_pct: number; transaction_id: string }
           const txTotalMap = new Map(rows.map(r => [r.id, r.total ?? 0]))
-          const { data: branchAllocRows } = await sb.from('transaction_branches')
-            .select('branch_name, share_pct, transaction_id')
-            .in('transaction_id', txIds)
-
-          const branchAllocByTx = new Map<string, BranchAllocRow[]>()
-          for (const b of (branchAllocRows ?? []) as BranchAllocRow[]) {
-            const arr = branchAllocByTx.get(b.transaction_id) ?? []
-            arr.push(b); branchAllocByTx.set(b.transaction_id, arr)
-          }
-
-          const branchAllocTotals = new Map<string, { branch: string; revenue: number; count: number }>()
+          const totals = new Map<string, { branch: string; revenue: number; count: number }>()
           for (const [txId, branches] of branchAllocByTx) {
             const txTotal = txTotalMap.get(txId) ?? 0
             const floored = branches.map(b => Math.floor(txTotal * b.share_pct / 100 * 100) / 100)
-            const sumFloored = floored.reduce((a, b) => a + b, 0)
-            const remainder = Math.round((txTotal - sumFloored) * 100) / 100
+            const rem = Math.round((txTotal - floored.reduce((a, x) => a + x, 0)) * 100) / 100
             let maxIdx = 0
             branches.forEach((b, i) => { if (b.share_pct > branches[maxIdx].share_pct) maxIdx = i })
-            floored[maxIdx] = Math.round((floored[maxIdx] + remainder) * 100) / 100
+            floored[maxIdx] = Math.round((floored[maxIdx] + rem) * 100) / 100
             branches.forEach((b, i) => {
-              const prev = branchAllocTotals.get(b.branch_name) ?? { branch: b.branch_name, revenue: 0, count: 0 }
-              branchAllocTotals.set(b.branch_name, { branch: b.branch_name, revenue: Math.round((prev.revenue + floored[i]) * 100) / 100, count: prev.count + 1 })
+              const prev = totals.get(b.branch_name) ?? { branch: b.branch_name, revenue: 0, count: 0 }
+              totals.set(b.branch_name, { branch: b.branch_name, revenue: Math.round((prev.revenue + floored[i]) * 100) / 100, count: prev.count + 1 })
             })
           }
-          setBranchAllocData([...branchAllocTotals.values()].sort((a, b) => b.revenue - a.revenue))
+          setBranchAllocData([...totals.values()].sort((a, b) => b.revenue - a.revenue))
         }
 
         // ── 4. Process payments ────────────────────────────────────────────
 
         if (payments.length > 0) {
-          const txBranchMap = new Map(rows.map(r => [r.id, r.branches?.name ?? 'Unknown']))
           const txDateMap = new Map(rows.map(r => [r.id, bkkDate(r.created_at)]))
 
-          // Branch cash performance
+          // Branch cash performance: SUM(cash) × share_pct per branch
           if (vis.has('branch_cash_performance')) {
-            const cashMap = new Map<string, { branch: string; revenue: number; count: number }>()
+            // cash paid per transaction
+            const txCashMap = new Map<string, number>()
             for (const p of payments) {
               if (p.channel_type !== 'cash') continue
-              const bn = txBranchMap.get(p.transaction_id) ?? 'Unknown'
-              const prev = cashMap.get(bn) ?? { branch: bn, revenue: 0, count: 0 }
-              cashMap.set(bn, { ...prev, revenue: prev.revenue + p.amount, count: prev.count + 1 })
+              txCashMap.set(p.transaction_id, (txCashMap.get(p.transaction_id) ?? 0) + p.amount)
+            }
+            const cashMap = new Map<string, { branch: string; revenue: number; count: number }>()
+            for (const [txId, branches] of branchAllocByTx) {
+              const cashTotal = txCashMap.get(txId) ?? 0
+              if (!cashTotal) continue
+              const floored = branches.map(b => Math.floor(cashTotal * b.share_pct / 100 * 100) / 100)
+              const rem = Math.round((cashTotal - floored.reduce((a, x) => a + x, 0)) * 100) / 100
+              let maxIdx = 0
+              branches.forEach((b, i) => { if (b.share_pct > branches[maxIdx].share_pct) maxIdx = i })
+              floored[maxIdx] = Math.round((floored[maxIdx] + rem) * 100) / 100
+              branches.forEach((b, i) => {
+                const bn = b.branch_name || 'Unknown'
+                const prev = cashMap.get(bn) ?? { branch: bn, revenue: 0, count: 0 }
+                cashMap.set(bn, { ...prev, revenue: Math.round((prev.revenue + floored[i]) * 100) / 100, count: prev.count + 1 })
+              })
             }
             setBranchCashData([...cashMap.values()].sort((a, b) => b.revenue - a.revenue))
           }
