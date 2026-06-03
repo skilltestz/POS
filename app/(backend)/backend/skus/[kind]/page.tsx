@@ -316,9 +316,9 @@ export default function SkuManagementPage({ params }: { params: Promise<{ kind: 
                     )}
                     {s.unit && <div className="text-xs text-gray-400">/ {s.unit}</div>}
                   </td>
-                  <td className="px-4 py-3 text-xs text-gray-500">{s.sku_categories?.unique_code}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500">{s.sku_groups?.unique_code}</td>
-                  <td className="px-4 py-3 text-xs text-gray-500">{s.sku_types?.unique_code}</td>
+                  <td className="px-4 py-3 text-xs text-gray-500">{s.sku_categories?.name}</td>
+                  <td className="px-4 py-3 text-xs text-gray-500">{s.sku_groups?.name}</td>
+                  <td className="px-4 py-3 text-xs text-gray-500">{s.sku_types?.name}</td>
                   <td className="px-4 py-3 text-right">
                     <div className="text-gray-900 font-medium">{Number(s.price).toLocaleString('th-TH')}</div>
                     {s.price_type === 'open' && s.price_max && (

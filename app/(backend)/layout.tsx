@@ -36,6 +36,7 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
         { label: 'ผลงานพนักงานขาย', href: '/backend/reports/backoffice/sale-counselor' },
         { label: 'ค่ามือแพทย์ (Consult)', href: '/backend/reports/backoffice/doctor-consult' },
         { label: 'ค่ามือแพทย์ (DF)', href: '/backend/reports/backoffice/doctor-df' },
+        { label: 'ค่ามือผู้ช่วยแพทย์ (Therapist)', href: '/backend/reports/backoffice/therapist-task' },
         { label: 'รับชำระเงินรายวัน', href: '/backend/reports/backoffice/daily-payment' },
       ],
     })

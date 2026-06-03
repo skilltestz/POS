@@ -1,5 +1,5 @@
 Clinic-CRM — Compact Codebase Map
-Updated: 2026-05-26 (rev 4)
+Updated: 2026-06-02 (rev 6)
 Format: PATH | PURPOSE | KEY EXPORTS / INTERFACES | DB TABLES TOUCHED
 ===========================================================================
 
@@ -34,10 +34,12 @@ app/(backend)/backend/users/page.tsx           | User list + permission tree (bi
 
 APP — BACKEND (reports)
 app/(backend)/backend/reports/page.tsx                              | Redirect stub                                         | —                   | —
-app/(backend)/backend/reports/backoffice/branch-sale/page.tsx       | ยอดขายแยกตามสาขา; date range + branch filter          | BranchSalePage      | transactions(r)+transaction_items(r)+transaction_branches(r)
-app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | ผลงานพนักงานขาย (Performance); date range filter      | SaleCounselorPage   | transactions(r)+transaction_item_staff(r)
-app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | ค่ามือแพทย์ (Consult & DF); date range filter         | DoctorConsultDFPage | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)+sku_categories(r)
-app/(backend)/backend/reports/backoffice/daily-payment/page.tsx     | รับชำระเงินรายวัน; date range filter                  | DailyPaymentPage    | transactions(r)+transaction_payments(r)
+app/(backend)/backend/reports/backoffice/branch-sale/page.tsx       | ยอดขายแยกตามสาขา; date range + branch filter              | BranchSalePage      | transactions(r)+transaction_items(r)+transaction_branches(r)
+app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | ผลงานพนักงานขาย (Performance); cash/deposit split        | SaleCounselorPage   | transactions(r)+transaction_items(r)+transaction_item_staff(r)+transaction_payments(r)+agencies(r)
+app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx    | ค่ามือแพทย์ Consult; per-item; consult_rate×net_amount   | DoctorConsultPage   | transactions(r)+transaction_items(r)+transaction_consult(r)+skus(r)+sku_categories(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)
+app/(backend)/backend/reports/backoffice/doctor-df/page.tsx         | ค่า DF แพทย์; per JO item; df_rate×net_amount            | DoctorDfPage        | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+sku_categories(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)
+app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | ค่ามือแพทย์ Consult & DF รวม (legacy page)              | DoctorConsultDFPage | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)+sku_categories(r)
+app/(backend)/backend/reports/backoffice/daily-payment/page.tsx     | รับชำระเงินรายวัน; date range filter                      | DailyPaymentPage    | transactions(r)+transaction_payments(r)
 app/(backend)/backend/reports/customize/page.tsx                    | Report Builder (custom query tool)                    | CustomizePage       | —
 app/(backend)/backend/reports/special/customers/page.tsx            | ข้อมูลลูกค้า                                          | CustomerRptPage     | members(r)
 
@@ -52,9 +54,10 @@ app/(backend)/backend/skus/service/task-groups/page.tsx | CRUD service task grou
 app/(backend)/backend/skus/service/tasks/page.tsx  | CRUD service tasks; assign to group          | TasksPage        | service_tasks(r,w), service_task_groups(r)
 
 APP — BACKEND (settings)
-app/(backend)/backend/settings/clinic-staff/therapist/page.tsx | CRUD therapist (role=therapist)   | TherapistPage  | clinic_staff(r,w)
-app/(backend)/backend/settings/clinic-staff/doctor/page.tsx    | CRUD doctor (role=doctor)         | DoctorPage     | clinic_staff(r,w)
-app/(backend)/backend/settings/clinic-staff/agency/page.tsx    | CRUD agency — full form           | AgencyPage     | agencies(r,w)
+app/(backend)/backend/settings/clinic-staff/therapist/page.tsx                   | CRUD therapist (role=therapist)                        | TherapistPage       | clinic_staff(r,w)
+app/(backend)/backend/settings/clinic-staff/doctor/doctormanagement/page.tsx     | CRUD doctor; assign doctor_group                       | DoctorPage          | clinic_staff(r,w), doctor_groups(r)
+app/(backend)/backend/settings/clinic-staff/doctor/doctorgroup/page.tsx          | CRUD doctor_groups + per-category rates (consult & DF) | DoctorGroupPage     | doctor_groups(r,w), doctor_group_category_rates(r,w), sku_categories(r)
+app/(backend)/backend/settings/clinic-staff/agency/page.tsx                      | CRUD agency — full form                                | AgencyPage          | agencies(r,w)
 app/(backend)/backend/settings/complimentary-types/page.tsx    | CRUD complimentary types          | ComplTypesPage | complimentary_types(r,w)
 app/(backend)/backend/settings/payment-channels/page.tsx       | CRUD payment channels             | PayChanPage    | payment_channels(r,w)
 
@@ -84,6 +87,7 @@ app/(frontend)/frontend/job-orders/CommissionModal.tsx       | Commission task p
 
 APP — API ROUTES
 app/api/auth/log-login/route.ts           | POST: log login + update last_login_at             | POST handler | user_login_logs(w), users(w)
+app/api/auth/login-attempt/route.ts       | POST: brute-force guard — check/record failed login (IP+account, 5/15min window) | POST handler | login_attempts(r,w)
 app/api/auth/change-password/route.ts     | POST: change own password (admin client)           | POST handler | — (Supabase Auth only)
 app/api/admin/users/route.ts              | GET/POST/PATCH/DELETE: manage sales staff accounts  | CRUD handlers | users(r,w), user_permissions(r,w), user_change_logs(w)
 app/api/approvals/confirm/route.ts        | POST: confirm TX → invoice/receipt + service_balance/wallet | POST handler | user_permissions(r), transactions(r,w), transaction_payments(r), users(r), service_balance(w), bundle_items(r), deposit_wallets(r,w), deposit_transactions(w)
@@ -92,6 +96,7 @@ app/api/job-orders/[id]/route.ts          | GET: single JO; PATCH: confirm (writ
 app/api/wallet/balance/route.ts           | GET: read deposit_wallets.balance for a member (admin client) | GET handler | deposit_wallets(r)
 
 COMPONENTS (shared)
+components/BFCacheGuard.tsx                | Mounts in layout; fires router.refresh() on bfcache restore (pageshow persisted=true) | BFCacheGuard | —
 components/DashboardCanvasConfigurator.tsx | Modal: per-user dashboard canvas (pick + reorder from role-allowed list); shows role assignment | DashboardCanvasConfigurator | users(r,w role_id), roles(r), dashboards(r), role_dashboards(r), user_dashboard_overrides(r,w), user_dashboard_layouts(r,w)
 
 LIB
@@ -122,6 +127,7 @@ role_dashboards     | role_id(→roles), dashboard_id(→dashboards)   UNIQUE(ro
 user_dashboard_overrides | user_id, dashboard_id  -- subset of role's dashboards user picked
 user_dashboard_layouts   | user_id, dashboard_id, sort_order  -- canvas order per user
 user_login_logs     | id, user_id, logged_at
+login_attempts      | id, username, ip, success, created_at  (brute-force log)
 user_change_logs    | id, user_id, changed_by, field_name, old_value, new_value, created_at
 dropdown_configs    | id, name, is_active, sort_order
 
@@ -130,7 +136,9 @@ members             | id, member_code, first_name, last_name, nickname, phone, g
 customer_edit_logs  | id, member_id, changed_by, field_name, old_value, new_value, created_at
 
 -- CLINIC STAFF
-clinic_staff        | id, name, code, role('therapist'|'doctor'), sort_order, is_active
+clinic_staff        | id, name, code, role('therapist'|'doctor'), doctor_group_id(→doctor_groups), sort_order, is_active
+doctor_groups       | id, name, mode('fix_rate'|'by_category'), consult_pct, consult_unit('pct'|'baht'), df_pct, df_unit('pct'|'baht')
+doctor_group_category_rates | id, doctor_group_id(→doctor_groups), category_id(→sku_categories), consult_value, consult_unit, df_value, df_unit
 agencies            | id, agency_code, first_name, last_name, tax_id, address, is_active, ...
 
 -- SKU
@@ -159,8 +167,11 @@ deposit_wallets     | id, member_id, balance, created_at
 deposit_transactions| id, wallet_id, member_id, amount, type('credit'|'debit'), ref_id, created_at
 
 -- BUNDLES
-bundles             | id, name, ...
+bundles             | id, name, bundle_code, category_id(→bundle_categories), group_id(→bundle_groups), type_id(→bundle_types), is_active
 bundle_items        | id, bundle_id, sku_id, qty
+bundle_categories   | id, name, code, is_active
+bundle_groups       | id, name, code, category_id(→bundle_categories), is_active
+bundle_types        | id, name, code, group_id(→bundle_groups), is_active
 
 -- JOB ORDERS
 job_orders          | id, job_order_no, member_id, branch_id, status('pending'|'confirmed'|'cancelled'), confirmed_at, confirmed_by, created_at

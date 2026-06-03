@@ -1,5 +1,5 @@
 # Clinic-CRM — Detailed Codebase Map
-Updated: 2026-06-01 (rev 5)
+Updated: 2026-06-02 (rev 6)
 
 ---
 
@@ -136,8 +136,20 @@ Permission gate: `backend_reports` (parent) → `backend_report_backoffice` or `
 - DB: `transactions`(r) + `transaction_item_staff`(r)
 - Performance แยก Cash vs Deposit โดยใช้ `payment_cash` / `payment_deposit` จาก `transaction_items`
 
+### `app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx`
+ค่ามือแพทย์ Consult. Per-item rows from `transaction_consult`. Filter: date range. Permission: `backend_report_backoffice`.
+- Formula: `consultAmount = netAmount × doctor_share_pct × consult_rate`
+- Rate resolution: `doctor_group_category_rates` (special) → `doctor_groups.consult_pct` (default)
+- DB: `transactions`(r) + `transaction_items`(r) + `transaction_consult`(r) + `skus`(r) + `sku_categories`(r) + `clinic_staff`(r) + `doctor_groups`(r) + `doctor_group_category_rates`(r)
+
+### `app/(backend)/backend/reports/backoffice/doctor-df/page.tsx`
+ค่า DF แพทย์. Per-JO-item rows from `job_order_item_tasks`. Filter: date range. Permission: `backend_report_backoffice`.
+- Formula: `dfAmount = netAmount × df_rate`
+- Rate resolution: `doctor_group_category_rates` (special) → `doctor_groups.df_pct` (default)
+- DB: `transactions`(r) + `job_orders`(r) + `job_order_items`(r) + `job_order_item_tasks`(r) + `service_balance`(r) + `skus`(r) + `sku_categories`(r) + `clinic_staff`(r) + `doctor_groups`(r) + `doctor_group_category_rates`(r)
+
 ### `app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx`
-ค่ามือแพทย์ (Consult & DF). Filter: date range. Permission: `backend_report_backoffice`.
+ค่ามือแพทย์ Consult & DF รวม (legacy). Filter: date range. Permission: `backend_report_backoffice`.
 - DB: `transactions`(r) + `job_orders`(r) + `job_order_item_tasks`(r) + `job_order_items`(r) + `service_balance`(r) + `skus`(r) + `clinic_staff`(r) + `doctor_groups`(r) + `doctor_group_category_rates`(r) + `sku_categories`(r)
 
 ### `app/(backend)/backend/reports/backoffice/daily-payment/page.tsx`
@@ -194,8 +206,15 @@ CRUD service tasks. Live search; pagination 10/25/50/100.
 ### `app/(backend)/backend/settings/clinic-staff/therapist/page.tsx`
 CRUD therapists (`role = 'therapist'`). DB: `clinic_staff`(r,w)
 
-### `app/(backend)/backend/settings/clinic-staff/doctor/page.tsx`
-CRUD doctors (`role = 'doctor'`). DB: `clinic_staff`(r,w)
+### `app/(backend)/backend/settings/clinic-staff/doctor/doctormanagement/page.tsx`
+CRUD doctors (`role = 'doctor'`). Assign `doctor_group_id` per doctor.
+DB: `clinic_staff`(r,w), `doctor_groups`(r)
+
+### `app/(backend)/backend/settings/clinic-staff/doctor/doctorgroup/page.tsx`
+CRUD doctor groups. Two modes: `fix_rate` (single consult%+DF%) or `by_category` (per-category override table).
+- `fix_rate`: group default `consult_pct`/`df_pct` applies to all SKU categories
+- `by_category`: per-row overrides in `doctor_group_category_rates`; unset categories fall back to group default
+DB: `doctor_groups`(r,w), `doctor_group_category_rates`(r,w), `sku_categories`(r)
 
 ### `app/(backend)/backend/settings/clinic-staff/agency/page.tsx`
 Full CRUD agencies. Sectioned form: general, contact, contract, bank, address.
@@ -301,6 +320,12 @@ Task picker per JO item. DB: `sku_service_tasks`(r), `service_tasks`(r).
 ### `app/api/auth/log-login/route.ts`
 `POST` — log login + update `last_login_at`.
 DB: `user_login_logs`(w), `users`(w)
+
+### `app/api/auth/login-attempt/route.ts`
+`POST` — brute-force guard. Actions:
+- `check`: returns 429 if IP or account exceeded 5 failures in 15 min
+- `record`: inserts a failed-attempt row
+DB: `login_attempts`(r,w) via Supabase Admin client
 
 ### `app/api/auth/change-password/route.ts`
 `POST` — change own password via Supabase Admin client.

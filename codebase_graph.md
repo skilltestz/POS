@@ -1,5 +1,31 @@
 # Clinic-CRM — Import Dependency Graph
-Updated: 2026-05-26 (rev 4)
+Updated: 2026-06-02 (rev 6)
+
+## New in rev 6 (2026-06-02)
+```
+app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+app/(backend)/backend/reports/backoffice/doctor-df/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+app/(backend)/backend/bundle/categories/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+app/(backend)/backend/bundle/groups/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+app/(backend)/backend/bundle/types/page.tsx
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+app/(backend)/backend/settings/clinic-staff/doctor/doctormanagement/page.tsx
+  → lib/supabase-browser.ts, types/database.ts
+app/(backend)/backend/settings/clinic-staff/doctor/doctorgroup/page.tsx
+  → lib/supabase-browser.ts, types/database.ts
+app/api/auth/login-attempt/route.ts
+  → @supabase/supabase-js [ext]
+components/BFCacheGuard.tsx
+  → react [ext], next/navigation [ext]
+```
+Doctor settings restructured: `clinic-staff/doctor/page.tsx` → split into
+  `doctor/doctormanagement/page.tsx` + `doctor/doctorgroup/page.tsx`
 
 ## New in rev 5 (2026-06-01)
 ```

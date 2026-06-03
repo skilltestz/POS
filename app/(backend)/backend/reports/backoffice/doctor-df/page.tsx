@@ -79,14 +79,14 @@ export default function DoctorDfPage() {
       const groups = (gd ?? []) as GroupDefault[]
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let q = (sb as any).from('job_orders').select('id, job_order_no, created_at')
-        .eq('status', 'confirmed').gte('created_at', toISO(dateFrom)).lte('created_at', toISO(dateTo, true))
+      let q = (sb as any).from('job_orders').select('id, job_order_no, confirmed_at')
+        .eq('status', 'finish').gte('confirmed_at', toISO(dateFrom)).lte('confirmed_at', toISO(dateTo, true))
       if (selectedBranchId) q = q.eq('branch_id', selectedBranchId)
       const { data: jos, error: joErr } = await q
       if (joErr) { handleDbError(joErr, 'ดึง Job Order'); return }
       if (!jos?.length) { setRows([]); setSearched(true); return }
 
-      type JoRow = { id: string; job_order_no: string; created_at: string | null }
+      type JoRow = { id: string; job_order_no: string; confirmed_at: string | null }
       const joMap = new Map((jos as JoRow[]).map(j => [j.id, j]))
       const joIds = (jos as JoRow[]).map(j => j.id)
 
@@ -150,7 +150,7 @@ export default function DoctorDfPage() {
         if (netAmount === 0) continue
         const { compute, label } = getDfRate(groupId, catId, rates, groups)
         out.push({
-          key: `d-${task.id}`, datetime: jo?.created_at ?? null,
+          key: `d-${task.id}`, datetime: jo?.confirmed_at ?? null,
           txNo: txRef?.transaction_no ?? '—', receiptNo: txRef?.receipt_no ?? '—',
           joNo: jo?.job_order_no ?? '—', doctor: doc?.name ?? '—',
           doctorGroup: groupId ? (groupNameMap.get(groupId) ?? '—') : '—',

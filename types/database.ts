@@ -1102,6 +1102,7 @@ export type Database = {
           type_name: string | null
           bundle_id: string | null
           bundle_code: string | null
+          unit_value: number | null
         }
         Insert: {
           id?: string
@@ -1116,6 +1117,7 @@ export type Database = {
           type_name?: string | null
           bundle_id?: string | null
           bundle_code?: string | null
+          unit_value?: number | null
         }
         Update: {
           id?: string
@@ -1130,6 +1132,7 @@ export type Database = {
           type_name?: string | null
           bundle_id?: string | null
           bundle_code?: string | null
+          unit_value?: number | null
         }
         Relationships: [
           {

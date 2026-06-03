@@ -25,6 +25,7 @@ type TaskOption = {
   amount: number
   unit: string
   group_name: string | null
+  calc_by_qty: boolean
 }
 
 type JOItem = {
@@ -54,15 +55,19 @@ function effectiveMode(s: ItemState): 'equal' | 'per_person' {
 
 // ─── TaskPicker ───────────────────────────────────────────────────────────────
 
-function TaskPicker({ tasks, value, onChange, splitBy }: {
+function TaskPicker({ tasks, value, onChange, splitBy, qty }: {
   tasks: TaskOption[]
   value: string | null
   onChange: (v: string | null) => void
   splitBy?: number
+  qty?: number
 }) {
   if (tasks.length === 0) {
     return <p className="text-xs text-gray-400 italic py-1">ไม่มี Task ที่ผูกกับบริการนี้</p>
   }
+  const baseAmt = (t: TaskOption) => t.calc_by_qty ? t.amount * (qty ?? 1) : t.amount
+  const perAmt = (t: TaskOption) => (splitBy && splitBy > 1) ? baseAmt(t) / splitBy : baseAmt(t)
+
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-2 p-2 rounded-lg border border-gray-100 hover:bg-gray-50 cursor-pointer">
@@ -70,27 +75,31 @@ function TaskPicker({ tasks, value, onChange, splitBy }: {
         <span className="text-xs text-gray-400">— ไม่เลือก Task</span>
       </label>
       {tasks.map(t => {
-        const perAmt = (splitBy && splitBy > 1) ? t.amount / splitBy : t.amount
+        const per = perAmt(t)
+        const base = baseAmt(t)
         return (
           <label key={t.id} className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-colors ${value === t.id ? 'border-violet-300 bg-violet-50' : 'border-gray-100 hover:bg-gray-50'}`}>
             <input type="radio" checked={value === t.id} onChange={() => onChange(t.id)} className="accent-violet-600" />
             <div className="flex-1 min-w-0">
               <span className="text-sm text-gray-800">{t.name}</span>
               {t.group_name && <span className="text-xs text-gray-400 ml-1">({t.group_name})</span>}
+              {t.calc_by_qty && qty && qty > 1 && (
+                <span className="text-[10px] text-gray-400 ml-1">×{qty} หน่วย</span>
+              )}
             </div>
             <div className="text-right flex-shrink-0">
               {splitBy && splitBy > 1 ? (
                 <>
                   <div className="text-xs font-semibold text-indigo-600">
-                    {t.unit === 'percent' ? `${perAmt.toFixed(1)}%` : `฿${fmt(perAmt)}`}/คน
+                    {t.unit === 'percent' ? `${per.toFixed(1)}%` : `฿${fmt(per)}`}/คน
                   </div>
                   <div className="text-[10px] text-gray-400">
-                    รวม {t.unit === 'percent' ? `${t.amount}%` : `฿${fmt(t.amount)}`}
+                    รวม {t.unit === 'percent' ? `${base}%` : `฿${fmt(base)}`}
                   </div>
                 </>
               ) : (
                 <span className="text-xs font-semibold text-indigo-600">
-                  {t.unit === 'percent' ? `${t.amount}%` : `฿${fmt(t.amount)}`}
+                  {t.unit === 'percent' ? `${per.toFixed(1)}%` : `฿${fmt(per)}`}
                 </span>
               )}
             </div>
@@ -104,7 +113,7 @@ function TaskPicker({ tasks, value, onChange, splitBy }: {
 // ─── CommissionModal ──────────────────────────────────────────────────────────
 
 export default function CommissionModal({
-  joNo, items, therapistIds, allTherapists, staffMap, onConfirm, onClose,
+  joNo, items, therapistIds, allTherapists, staffMap, onConfirm, onClose, confirming,
 }: {
   joNo: string
   items: JOItem[]
@@ -113,6 +122,7 @@ export default function CommissionModal({
   staffMap: Record<string, string>
   onConfirm: (commissions: CommissionEntry[]) => void
   onClose: () => void
+  confirming?: boolean
 }) {
   const [tab, setTab] = useState(0)
   const [skuTasks, setSkuTasks] = useState<Record<string, TaskOption[]>>({})
@@ -155,7 +165,7 @@ export default function CommissionModal({
       if (taskIds.length > 0) {
         const { data: tasks } = await supabase
           .from('service_tasks')
-          .select('id, name, amount, unit, service_task_groups(name)')
+          .select('id, name, amount, unit, calc_by_qty_therapist, service_task_groups(name)')
           .in('id', taskIds)
           .eq('is_active', true)
 
@@ -168,6 +178,7 @@ export default function CommissionModal({
           map[link.sku_id].push({
             id: t.id, name: t.name, amount: Number(t.amount), unit: t.unit,
             group_name: grp?.name ?? null,
+            calc_by_qty: t.calc_by_qty_therapist ?? false,
           })
         }
       }
@@ -223,6 +234,8 @@ export default function CommissionModal({
     })
   }
 
+  const r2 = (n: number) => Math.round(n * 100) / 100
+
   const buildCommissions = (): CommissionEntry[] => {
     const out: CommissionEntry[] = []
     for (const item of items) {
@@ -230,14 +243,22 @@ export default function CommissionModal({
       if (!s) continue
       const tasks = skuTasks[item.service_balance?.sku_id ?? ''] ?? []
       const mode = effectiveMode(s)
+      const qty = item.qty_used
 
       if (mode === 'equal') {
         const t = tasks.find(x => x.id === s.equal_task_id)
-        const perAmt = (t && s.item_therapist_ids.length > 0) ? t.amount / s.item_therapist_ids.length : 0
+        const base = t ? (t.calc_by_qty ? t.amount * qty : t.amount) : 0
+        const n = s.item_therapist_ids.length
+        // Floor each share to 2dp, give remainder to last person
+        const perFloor = n > 0 ? Math.floor(base / n * 100) / 100 : 0
+        const totalFloor = Math.round(perFloor * n * 100) / 100
+        const remainder = r2(base - totalFloor)
         s.item_therapist_ids.forEach((tid, idx) => {
+          const isLast = idx === n - 1
+          const taskAmt = isLast ? r2(perFloor + remainder) : perFloor
           out.push({
             item_id: item.id, staff_id: tid, staff_role: 'therapist',
-            task_id: s.equal_task_id, task_amount: perAmt,
+            task_id: s.equal_task_id, task_amount: taskAmt,
             task_unit: t?.unit ?? 'baht', commission_mode: 'equal',
             position: idx + 1,
           })
@@ -246,9 +267,10 @@ export default function CommissionModal({
         s.item_therapist_ids.forEach((tid, idx) => {
           const taskId = s.per_person_tasks[tid] ?? null
           const t = tasks.find(x => x.id === taskId)
+          const taskAmt = t ? r2(t.calc_by_qty ? t.amount * qty : t.amount) : 0
           out.push({
             item_id: item.id, staff_id: tid, staff_role: 'therapist',
-            task_id: taskId, task_amount: t?.amount ?? 0,
+            task_id: taskId, task_amount: taskAmt,
             task_unit: t?.unit ?? 'baht', commission_mode: 'per_person',
             position: idx + 1,
           })
@@ -389,7 +411,8 @@ export default function CommissionModal({
                         </p>
                         <TaskPicker tasks={tasks} value={s.equal_task_id}
                           onChange={v => patch(item.id, { equal_task_id: v })}
-                          splitBy={s.item_therapist_ids.length} />
+                          splitBy={s.item_therapist_ids.length}
+                          qty={item.qty_used} />
                       </div>
                     ) : (
                       <div className="space-y-3">
@@ -401,7 +424,8 @@ export default function CommissionModal({
                             <TaskPicker tasks={tasks} value={s.per_person_tasks[tid] ?? null}
                               onChange={v => patch(item.id, {
                                 per_person_tasks: { ...s.per_person_tasks, [tid]: v },
-                              })} />
+                              })}
+                              qty={item.qty_used} />
                           </div>
                         ))}
                       </div>
@@ -429,8 +453,10 @@ export default function CommissionModal({
                 ถัดไป <ChevronRight size={14} />
               </button>
             ) : (
-              <button onClick={() => onConfirm(buildCommissions())}
-                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 transition-colors">
+              <button
+                onClick={() => { if (!confirming) onConfirm(buildCommissions()) }}
+                disabled={!!confirming}
+                className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
                 <CheckCircle2 size={15} />
                 ยืนยัน Confirm
               </button>

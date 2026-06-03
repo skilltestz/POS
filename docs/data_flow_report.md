@@ -1,5 +1,5 @@
 # Data Flow Report — Clinic CRM
-> จัดทำ: 2026-06-01 | วัตถุประสงค์: mapping field ที่ user กรอกในแต่ละหน้า → DB table/column สำหรับ Report
+> จัดทำ: 2026-06-02 | วัตถุประสงค์: mapping field ที่ user กรอกในแต่ละหน้า → DB table/column สำหรับ Report
 
 ---
 
@@ -16,9 +16,10 @@
 9. [Backend — Category / Group / Type / Unit](#9-backend--category--group--type--unit)
 10. [Backend — Task Groups & Tasks](#10-backend--task-groups--tasks)
 11. [Backend — คลินิกสตาฟ (หมอ/เทอราพิสต์/เอเจนซี่)](#11-backend--คลินิกสตาฟ)
-12. [Backend — ช่องทางชำระเงิน & Complimentary Types](#12-backend--ชองทางชำระเงิน--complimentary-types)
-13. [Backend — Sales Staff & Roles](#13-backend--sales-staff--roles)
-14. [Backend — User Permissions](#14-backend--user-permissions)
+12. [Backend — Doctor Groups & Rates](#12-backend--doctor-groups--rates)
+13. [Backend — ช่องทางชำระเงิน & Complimentary Types](#13-backend--ชองทางชำระเงิน--complimentary-types)
+14. [Backend — Sales Staff & Roles](#14-backend--sales-staff--roles)
+15. [Backend — User Permissions](#15-backend--user-permissions)
 
 ---
 
@@ -428,7 +429,41 @@
 
 ---
 
-## 12. Backend — ช่องทางชำระเงิน & Complimentary Types
+## 12. Backend — Doctor Groups & Rates
+
+**URL:** `/backend/settings/clinic-staff/doctor/doctorgroup`
+**Action:** INSERT / UPDATE
+
+### Table: `doctor_groups`
+
+| Field ที่กรอก | Column | หมายเหตุ |
+|---|---|---|
+| ชื่อกลุ่ม | `name` | text |
+| โหมด | `mode` | `'fix_rate'` \| `'by_category'` |
+| Consult % หรือ ฿ (default) | `consult_pct` | numeric |
+| หน่วย Consult | `consult_unit` | `'pct'` \| `'baht'` |
+| DF % หรือ ฿ (default) | `df_pct` | numeric |
+| หน่วย DF | `df_unit` | `'pct'` \| `'baht'` |
+
+### Table: `doctor_group_category_rates` (mode = by_category เท่านั้น)
+
+| Field ที่กรอก | Column | หมายเหตุ |
+|---|---|---|
+| — | `doctor_group_id` | uuid → `doctor_groups.id` |
+| หมวด SKU | `category_id` | uuid → `sku_categories.id` |
+| Consult value | `consult_value` | numeric |
+| หน่วย Consult | `consult_unit` | `'pct'` \| `'baht'` |
+| DF value | `df_value` | numeric |
+| หน่วย DF | `df_unit` | `'pct'` \| `'baht'` |
+
+> Rate resolution logic (ใช้ในรายงาน doctor-consult / doctor-df):
+> 1. มี row ใน `doctor_group_category_rates` ตรง group+category → ใช้ค่านั้น
+> 2. ไม่มี → ใช้ `doctor_groups.consult_pct` / `df_pct` (group default)
+> 3. unit = `'pct'` → amount = base × val/100 | unit = `'baht'` → amount = val (flat)
+
+---
+
+## 13. Backend — ช่องทางชำระเงิน & Complimentary Types
 
 ### Table: `payment_channels` — `/backend/settings/payment-channels`
 
@@ -450,7 +485,7 @@
 
 ---
 
-## 13. Backend — Sales Staff & Roles
+## 14. Backend — Sales Staff & Roles
 
 ### Table: `users` — `/backend/sales-staff/usermanagement`
 
@@ -494,7 +529,7 @@
 
 ---
 
-## 14. Backend — User Permissions
+## 15. Backend — User Permissions
 
 **URL:** `/backend/users`  
 **Action:** READ + UPDATE

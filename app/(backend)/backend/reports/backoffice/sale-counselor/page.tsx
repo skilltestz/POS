@@ -25,7 +25,14 @@ interface RawItem {
   net_amount: number
   subtotal: number
   sku_id: string | null
-  skus: { internal_id: string | null; service_id: string | null } | null
+  service_id: string | null
+  sku_name: string | null
+  display_name: string | null
+  bundle_code: string | null
+  category_name: string | null
+  group_name: string | null
+  type_name: string | null
+  skus: { internal_id: string | null } | null
   transaction_item_staff: RawStaff[]
 }
 
@@ -47,8 +54,12 @@ interface CounselorRow {
   receipt_no: string | null
   member_code: string | null
   staff_name: string
+  category_name: string | null
+  group_name: string | null
+  type_name: string | null
   bundle_code: string | null
-  sku_code: string | null
+  service_id: string | null
+  service_name: string | null
   value: number
 }
 
@@ -75,7 +86,9 @@ export default function SaleCounselorReportPage() {
         transaction_payments(channel_type, is_complimentary, amount),
         transaction_items(
           id, net_amount, sku_id,
-          skus(internal_id, service_id),
+          service_id, sku_name, display_name,
+          bundle_code, category_name, group_name, type_name,
+          skus(internal_id),
           transaction_item_staff(
             staff_name, role, share_pct, agency_id,
             agencies(agency_code, first_name, last_name)
@@ -97,7 +110,6 @@ export default function SaleCounselorReportPage() {
       const ratio = cashRatio(tx.transaction_payments ?? [])
       for (const item of tx.transaction_items ?? []) {
         const itemPerf = itemPerformanceValue(item.net_amount, ratio)
-        const skuCode = item.skus?.internal_id ?? item.skus?.service_id ?? null
         for (const s of item.transaction_item_staff ?? []) {
           if (s.role !== 'sales') continue
           const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
@@ -111,8 +123,12 @@ export default function SaleCounselorReportPage() {
             receipt_no: tx.receipt_no,
             member_code: tx.members?.member_code ?? null,
             staff_name: s.agency_id ? (agencyName ?? s.staff_name) : s.staff_name,
-            bundle_code: null,
-            sku_code: skuCode,
+            category_name: item.category_name ?? null,
+            group_name: item.group_name ?? null,
+            type_name: item.type_name ?? null,
+            bundle_code: item.bundle_code ?? item.skus?.internal_id ?? null,
+            service_id: item.service_id ?? null,
+            service_name: item.display_name ?? item.sku_name ?? null,
             value,
           })
         }
@@ -132,8 +148,12 @@ export default function SaleCounselorReportPage() {
         'เลขที่ใบเสร็จ': r.receipt_no ?? '',
         'รหัสสมาชิก': r.member_code ?? '',
         'พนักงานขาย/Agency': r.staff_name,
-        'รหัสชุด': r.bundle_code ?? '',
-        'รหัสสินค้า': r.sku_code ?? '',
+        'Category': r.category_name ?? '',
+        'Group': r.group_name ?? '',
+        'Type': r.type_name ?? '',
+        'Bundle Code': r.bundle_code ?? '',
+        'Service ID': r.service_id ?? '',
+        'Service Name': r.service_name ?? '',
         'Performance เงินสด': Number(r.value),
       }))
       const ws = XLSX.utils.json_to_sheet(exportData)
@@ -170,8 +190,12 @@ export default function SaleCounselorReportPage() {
             <Th>เลขที่ใบเสร็จ</Th>
             <Th>รหัสสมาชิก</Th>
             <Th>พนักงานขาย/Agency</Th>
-            <Th>รหัสชุด</Th>
-            <Th>รหัสสินค้า</Th>
+            <Th>Category</Th>
+            <Th>Group</Th>
+            <Th>Type</Th>
+            <Th>Bundle Code</Th>
+            <Th>Service ID</Th>
+            <Th>Service Name</Th>
             <Th>Performance เงินสด</Th>
           </tr>
         </thead>
@@ -183,8 +207,12 @@ export default function SaleCounselorReportPage() {
               <Td mono>{r.receipt_no ?? '—'}</Td>
               <Td mono>{r.member_code ?? '—'}</Td>
               <Td>{r.staff_name}</Td>
+              <Td>{r.category_name ?? '—'}</Td>
+              <Td>{r.group_name ?? '—'}</Td>
+              <Td>{r.type_name ?? '—'}</Td>
               <Td mono>{r.bundle_code ?? '—'}</Td>
-              <Td mono>{r.sku_code ?? '—'}</Td>
+              <Td mono>{r.service_id ?? '—'}</Td>
+              <Td>{r.service_name ?? '—'}</Td>
               <Td right>{fmt(r.value)}</Td>
             </tr>
           ))}
@@ -192,6 +220,7 @@ export default function SaleCounselorReportPage() {
         <tfoot>
           <tr className="border-t border-gray-200 bg-gray-50 font-semibold">
             <Td>รวม</Td>
+            <Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td>
             <Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td>
             <Td right>{fmt(total)}</Td>
           </tr>

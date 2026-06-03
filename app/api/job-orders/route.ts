@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
   const { data: sbRows } = await supabase
     .from('service_balance')
     .select(`
-      id, sku_id, bundle_id,
+      id, sku_id, bundle_id, unit_value,
       skus(
         name, service_id,
         sku_categories(name),
@@ -142,6 +142,7 @@ export async function POST(request: NextRequest) {
     type_name: string | null
     bundle_id: string | null
     bundle_code: string | null
+    unit_value: number | null
   }
   const sbSnapMap = new Map<string, SkuSnap>()
   for (const sb of sbRows ?? []) {
@@ -156,6 +157,7 @@ export async function POST(request: NextRequest) {
       type_name:     sku?.sku_types?.name ?? null,
       bundle_id:     sb.bundle_id ?? null,
       bundle_code:   sb.bundle_id ? (bundleCodeMap.get(sb.bundle_id) ?? null) : null,
+      unit_value:    sb.unit_value != null ? Number(sb.unit_value) : null,
     })
   }
 
@@ -194,6 +196,7 @@ export async function POST(request: NextRequest) {
       type_name:         snap?.type_name     ?? null,
       bundle_id:         snap?.bundle_id     ?? null,
       bundle_code:       snap?.bundle_code   ?? null,
+      unit_value:        snap?.unit_value    ?? null,
     })
   }
 

@@ -465,8 +465,11 @@ function JobOrdersPageInner() {
   return (
     <div className="p-4 max-w-2xl mx-auto">
       {(creating || acting) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold text-gray-700 shadow-lg">กำลังบันทึก...</div>
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold text-gray-700 shadow-lg flex items-center gap-2">
+            <svg className="animate-spin w-4 h-4 text-violet-600" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
+            กำลังบันทึก...
+          </div>
         </div>
       )}
       {/* Header */}
@@ -669,7 +672,8 @@ function JobOrdersPageInner() {
           allTherapists={therapists}
           staffMap={staffMap}
           onConfirm={handleConfirm}
-          onClose={() => setConfirmOpen(false)}
+          onClose={() => { if (!acting) setConfirmOpen(false) }}
+          confirming={acting}
         />
       )}
 
