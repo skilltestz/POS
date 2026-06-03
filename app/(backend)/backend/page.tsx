@@ -207,8 +207,11 @@ export default function BackendDashboard() {
   const ctx: DashboardContext = {
     dateFrom, dateTo, branchId, loading,
     hnCount, opdCount, totalRevenue, totalTx,
-    branchData, branchAllocData, sellerData,
+    newMemberCount: null,
+    branchData, branchAllocData, branchCashData: [],
+    sellerData,
     serviceCategoryData: [], productCategoryData: [],
+    paymentBreakdownData: [], revenueTrendData: [],
   }
 
   // No dashboards configured → render a completely blank page.

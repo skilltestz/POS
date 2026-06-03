@@ -152,6 +152,65 @@ export type Database = {
         }
         Relationships: []
       }
+      bundle_categories: {
+        Row: {
+          code: string
+          created_at: string | null
+          id: string
+          is_active: boolean
+          name: string
+        }
+        Insert: {
+          code: string
+          created_at?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+        }
+        Update: {
+          code?: string
+          created_at?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+        }
+        Relationships: []
+      }
+      bundle_groups: {
+        Row: {
+          category_id: string | null
+          code: string
+          created_at: string | null
+          id: string
+          is_active: boolean
+          name: string
+        }
+        Insert: {
+          category_id?: string | null
+          code: string
+          created_at?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+        }
+        Update: {
+          category_id?: string | null
+          code?: string
+          created_at?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bundle_groups_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "bundle_categories"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bundle_items: {
         Row: {
           bundle_id: string
@@ -182,12 +241,56 @@ export type Database = {
             referencedRelation: "bundles"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "bundle_items_sku_id_fkey"
+            columns: ["sku_id"]
+            isOneToOne: false
+            referencedRelation: "skus"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      bundle_types: {
+        Row: {
+          code: string
+          created_at: string | null
+          group_id: string | null
+          id: string
+          is_active: boolean
+          name: string
+        }
+        Insert: {
+          code: string
+          created_at?: string | null
+          group_id?: string | null
+          id?: string
+          is_active?: boolean
+          name: string
+        }
+        Update: {
+          code?: string
+          created_at?: string | null
+          group_id?: string | null
+          id?: string
+          is_active?: boolean
+          name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bundle_types_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "bundle_groups"
+            referencedColumns: ["id"]
+          },
         ]
       }
       bundles: {
         Row: {
+          category_id: string | null
           code: string
           created_at: string | null
+          group_id: string | null
           id: string
           is_active: boolean | null
           name: string
@@ -195,10 +298,16 @@ export type Database = {
           price_max: number | null
           price_min: number | null
           price_type: string
+          remark: string | null
+          type_id: string | null
+          valid_from: string | null
+          valid_until: string | null
         }
         Insert: {
+          category_id?: string | null
           code: string
           created_at?: string | null
+          group_id?: string | null
           id?: string
           is_active?: boolean | null
           name: string
@@ -206,10 +315,16 @@ export type Database = {
           price_max?: number | null
           price_min?: number | null
           price_type?: string
+          remark?: string | null
+          type_id?: string | null
+          valid_from?: string | null
+          valid_until?: string | null
         }
         Update: {
+          category_id?: string | null
           code?: string
           created_at?: string | null
+          group_id?: string | null
           id?: string
           is_active?: boolean | null
           name?: string
@@ -217,8 +332,34 @@ export type Database = {
           price_max?: number | null
           price_min?: number | null
           price_type?: string
+          remark?: string | null
+          type_id?: string | null
+          valid_from?: string | null
+          valid_until?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "bundles_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "bundle_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bundles_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "bundle_groups"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bundles_type_id_fkey"
+            columns: ["type_id"]
+            isOneToOne: false
+            referencedRelation: "bundle_types"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       clinic_staff: {
         Row: {
@@ -259,88 +400,6 @@ export type Database = {
             referencedRelation: "doctor_groups"
             referencedColumns: ["id"]
           },
-        ]
-      }
-      doctor_groups: {
-        Row: {
-          consult_pct: number
-          consult_unit: string
-          created_at: string | null
-          df_pct: number
-          df_unit: string
-          id: string
-          is_active: boolean
-          mode: string
-          name: string
-        }
-        Insert: {
-          consult_pct?: number
-          consult_unit?: string
-          created_at?: string | null
-          df_pct?: number
-          df_unit?: string
-          id?: string
-          is_active?: boolean
-          mode?: string
-          name: string
-        }
-        Update: {
-          consult_pct?: number
-          consult_unit?: string
-          created_at?: string | null
-          df_pct?: number
-          df_unit?: string
-          id?: string
-          is_active?: boolean
-          mode?: string
-          name?: string
-        }
-        Relationships: []
-      }
-      doctor_group_category_rates: {
-        Row: {
-          id: string
-          doctor_group_id: string
-          category_id: string
-          consult_value: number
-          consult_unit: string
-          df_value: number
-          df_unit: string
-          created_at: string | null
-        }
-        Insert: {
-          id?: string
-          doctor_group_id: string
-          category_id: string
-          consult_value?: number
-          consult_unit?: string
-          df_value?: number
-          df_unit?: string
-          created_at?: string | null
-        }
-        Update: {
-          id?: string
-          doctor_group_id?: string
-          category_id?: string
-          consult_value?: number
-          consult_unit?: string
-          df_value?: number
-          df_unit?: string
-          created_at?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "doctor_group_category_rates_doctor_group_id_fkey"
-            columns: ["doctor_group_id"]
-            referencedRelation: "doctor_groups"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "doctor_group_category_rates_category_id_fkey"
-            columns: ["category_id"]
-            referencedRelation: "sku_categories"
-            referencedColumns: ["id"]
-          }
         ]
       }
       commission_rates: {
@@ -698,6 +757,33 @@ export type Database = {
           },
         ]
       }
+      dashboards: {
+        Row: {
+          created_at: string | null
+          dashboard_key: string
+          description: string | null
+          id: string
+          is_active: boolean | null
+          name: string
+        }
+        Insert: {
+          created_at?: string | null
+          dashboard_key: string
+          description?: string | null
+          id?: string
+          is_active?: boolean | null
+          name: string
+        }
+        Update: {
+          created_at?: string | null
+          dashboard_key?: string
+          description?: string | null
+          id?: string
+          is_active?: boolean | null
+          name?: string
+        }
+        Relationships: []
+      }
       deposit_transactions: {
         Row: {
           amount: number
@@ -876,6 +962,90 @@ export type Database = {
           },
         ]
       }
+      doctor_group_category_rates: {
+        Row: {
+          category_id: string
+          consult_unit: string
+          consult_value: number
+          created_at: string | null
+          df_unit: string
+          df_value: number
+          doctor_group_id: string
+          id: string
+        }
+        Insert: {
+          category_id: string
+          consult_unit?: string
+          consult_value?: number
+          created_at?: string | null
+          df_unit?: string
+          df_value?: number
+          doctor_group_id: string
+          id?: string
+        }
+        Update: {
+          category_id?: string
+          consult_unit?: string
+          consult_value?: number
+          created_at?: string | null
+          df_unit?: string
+          df_value?: number
+          doctor_group_id?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "doctor_group_category_rates_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "sku_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "doctor_group_category_rates_doctor_group_id_fkey"
+            columns: ["doctor_group_id"]
+            isOneToOne: false
+            referencedRelation: "doctor_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      doctor_groups: {
+        Row: {
+          consult_pct: number
+          consult_unit: string
+          created_at: string | null
+          df_pct: number
+          df_unit: string
+          id: string
+          is_active: boolean
+          mode: string
+          name: string
+        }
+        Insert: {
+          consult_pct?: number
+          consult_unit?: string
+          created_at?: string | null
+          df_pct?: number
+          df_unit?: string
+          id?: string
+          is_active?: boolean
+          mode?: string
+          name: string
+        }
+        Update: {
+          consult_pct?: number
+          consult_unit?: string
+          created_at?: string | null
+          df_pct?: number
+          df_unit?: string
+          id?: string
+          is_active?: boolean
+          mode?: string
+          name?: string
+        }
+        Relationships: []
+      }
       dropdown_configs: {
         Row: {
           category: string
@@ -999,6 +1169,39 @@ export type Database = {
           },
         ]
       }
+      job_order_doctors: {
+        Row: {
+          id: string
+          job_order_id: string
+          staff_id: string
+        }
+        Insert: {
+          id?: string
+          job_order_id: string
+          staff_id: string
+        }
+        Update: {
+          id?: string
+          job_order_id?: string
+          staff_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_order_doctors_job_order_id_fkey"
+            columns: ["job_order_id"]
+            isOneToOne: false
+            referencedRelation: "job_orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "job_order_doctors_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "clinic_staff"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       job_order_item_tasks: {
         Row: {
           commission_mode: string | null
@@ -1070,68 +1273,50 @@ export type Database = {
           },
         ]
       }
-      job_order_doctors: {
-        Row: {
-          id: string
-          job_order_id: string
-          staff_id: string
-        }
-        Insert: {
-          id?: string
-          job_order_id: string
-          staff_id: string
-        }
-        Update: {
-          id?: string
-          job_order_id?: string
-          staff_id?: string
-        }
-        Relationships: []
-      }
       job_order_items: {
         Row: {
+          bundle_code: string | null
+          bundle_id: string | null
+          category_name: string | null
+          group_name: string | null
           id: string
           job_order_id: string
           qty_used: number
           service_balance_id: string
+          service_id: string | null
           sku_id: string | null
           sku_name: string | null
-          service_id: string | null
-          category_name: string | null
-          group_name: string | null
           type_name: string | null
-          bundle_id: string | null
-          bundle_code: string | null
           unit_value: number | null
         }
         Insert: {
+          bundle_code?: string | null
+          bundle_id?: string | null
+          category_name?: string | null
+          group_name?: string | null
           id?: string
           job_order_id: string
           qty_used?: number
           service_balance_id: string
+          service_id?: string | null
           sku_id?: string | null
           sku_name?: string | null
-          service_id?: string | null
-          category_name?: string | null
-          group_name?: string | null
           type_name?: string | null
-          bundle_id?: string | null
-          bundle_code?: string | null
           unit_value?: number | null
         }
         Update: {
+          bundle_code?: string | null
+          bundle_id?: string | null
+          category_name?: string | null
+          group_name?: string | null
           id?: string
           job_order_id?: string
           qty_used?: number
           service_balance_id?: string
+          service_id?: string | null
           sku_id?: string | null
           sku_name?: string | null
-          service_id?: string | null
-          category_name?: string | null
-          group_name?: string | null
           type_name?: string | null
-          bundle_id?: string | null
-          bundle_code?: string | null
           unit_value?: number | null
         }
         Relationships: [
@@ -1479,6 +1664,42 @@ export type Database = {
           },
         ]
       }
+      opd_visit_job_orders: {
+        Row: {
+          created_at: string | null
+          id: string
+          job_order_id: string
+          opd_visit_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          job_order_id: string
+          opd_visit_id: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          job_order_id?: string
+          opd_visit_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "opd_visit_job_orders_job_order_id_fkey"
+            columns: ["job_order_id"]
+            isOneToOne: false
+            referencedRelation: "job_orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "opd_visit_job_orders_opd_visit_id_fkey"
+            columns: ["opd_visit_id"]
+            isOneToOne: false
+            referencedRelation: "opd_visits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       opd_visit_notes: {
         Row: {
           created_at: string | null
@@ -1538,6 +1759,35 @@ export type Database = {
           },
         ]
       }
+      opd_visit_purposes: {
+        Row: {
+          created_at: string | null
+          id: string
+          opd_visit_id: string
+          purpose: string
+        }
+        Insert: {
+          created_at?: string | null
+          id?: string
+          opd_visit_id: string
+          purpose: string
+        }
+        Update: {
+          created_at?: string | null
+          id?: string
+          opd_visit_id?: string
+          purpose?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "opd_visit_purposes_opd_visit_id_fkey"
+            columns: ["opd_visit_id"]
+            isOneToOne: false
+            referencedRelation: "opd_visits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       opd_visit_transactions: {
         Row: {
           created_at: string | null
@@ -1570,71 +1820,6 @@ export type Database = {
             columns: ["transaction_id"]
             isOneToOne: false
             referencedRelation: "transactions"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      opd_visit_purposes: {
-        Row: {
-          created_at: string | null
-          id: string
-          opd_visit_id: string
-          purpose: string
-        }
-        Insert: {
-          created_at?: string | null
-          id?: string
-          opd_visit_id: string
-          purpose: string
-        }
-        Update: {
-          created_at?: string | null
-          id?: string
-          opd_visit_id?: string
-          purpose?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "opd_visit_purposes_opd_visit_id_fkey"
-            columns: ["opd_visit_id"]
-            isOneToOne: false
-            referencedRelation: "opd_visits"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      opd_visit_job_orders: {
-        Row: {
-          created_at: string | null
-          id: string
-          job_order_id: string
-          opd_visit_id: string
-        }
-        Insert: {
-          created_at?: string | null
-          id?: string
-          job_order_id: string
-          opd_visit_id: string
-        }
-        Update: {
-          created_at?: string | null
-          id?: string
-          job_order_id?: string
-          opd_visit_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "opd_visit_job_orders_job_order_id_fkey"
-            columns: ["job_order_id"]
-            isOneToOne: false
-            referencedRelation: "job_orders"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "opd_visit_job_orders_opd_visit_id_fkey"
-            columns: ["opd_visit_id"]
-            isOneToOne: false
-            referencedRelation: "opd_visits"
             referencedColumns: ["id"]
           },
         ]
@@ -1884,14 +2069,84 @@ export type Database = {
           },
         ]
       }
+      role_dashboards: {
+        Row: {
+          dashboard_id: string
+          role_id: string
+        }
+        Insert: {
+          dashboard_id: string
+          role_id: string
+        }
+        Update: {
+          dashboard_id?: string
+          role_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "role_dashboards_dashboard_id_fkey"
+            columns: ["dashboard_id"]
+            isOneToOne: false
+            referencedRelation: "dashboards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "role_dashboards_role_id_fkey"
+            columns: ["role_id"]
+            isOneToOne: false
+            referencedRelation: "roles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      roles: {
+        Row: {
+          created_at: string | null
+          description: string | null
+          id: string
+          name: string
+        }
+        Insert: {
+          created_at?: string | null
+          description?: string | null
+          id?: string
+          name: string
+        }
+        Update: {
+          created_at?: string | null
+          description?: string | null
+          id?: string
+          name?: string
+        }
+        Relationships: []
+      }
+      sequences: {
+        Row: {
+          key: string
+          last_val: number
+        }
+        Insert: {
+          key: string
+          last_val?: number
+        }
+        Update: {
+          key?: string
+          last_val?: number
+        }
+        Relationships: []
+      }
       service_balance: {
         Row: {
           bundle_id: string | null
           contract_id: string | null
           contract_item_detail_id: string | null
           contract_item_id: string | null
+          convert_reason: string | null
+          converted_at: string | null
+          converted_to_wallet: boolean
           created_at: string | null
           id: string
+          is_voided: boolean
           member_id: string
           qty_locked: number
           qty_total: number
@@ -1899,14 +2154,19 @@ export type Database = {
           sku_id: string
           transaction_id: string | null
           unit_value: number
+          voided_at: string | null
         }
         Insert: {
           bundle_id?: string | null
           contract_id?: string | null
           contract_item_detail_id?: string | null
           contract_item_id?: string | null
+          convert_reason?: string | null
+          converted_at?: string | null
+          converted_to_wallet?: boolean
           created_at?: string | null
           id?: string
+          is_voided?: boolean
           member_id: string
           qty_locked?: number
           qty_total: number
@@ -1914,14 +2174,19 @@ export type Database = {
           sku_id: string
           transaction_id?: string | null
           unit_value?: number
+          voided_at?: string | null
         }
         Update: {
           bundle_id?: string | null
           contract_id?: string | null
           contract_item_detail_id?: string | null
           contract_item_id?: string | null
+          convert_reason?: string | null
+          converted_at?: string | null
+          converted_to_wallet?: boolean
           created_at?: string | null
           id?: string
+          is_voided?: boolean
           member_id?: string
           qty_locked?: number
           qty_total?: number
@@ -1929,6 +2194,7 @@ export type Database = {
           sku_id?: string
           transaction_id?: string | null
           unit_value?: number
+          voided_at?: string | null
         }
         Relationships: [
           {
@@ -2325,6 +2591,7 @@ export type Database = {
       }
       transaction_branches: {
         Row: {
+          amount_thb: number | null
           branch_code: string
           branch_id: string
           branch_name: string
@@ -2334,6 +2601,7 @@ export type Database = {
           transaction_id: string
         }
         Insert: {
+          amount_thb?: number | null
           branch_code: string
           branch_id: string
           branch_name: string
@@ -2343,6 +2611,7 @@ export type Database = {
           transaction_id: string
         }
         Update: {
+          amount_thb?: number | null
           branch_code?: string
           branch_id?: string
           branch_name?: string
@@ -2370,6 +2639,7 @@ export type Database = {
       }
       transaction_consult: {
         Row: {
+          amount_thb: number | null
           consult_fee: number | null
           created_at: string | null
           id: string
@@ -2380,6 +2650,7 @@ export type Database = {
           transaction_id: string
         }
         Insert: {
+          amount_thb?: number | null
           consult_fee?: number | null
           created_at?: string | null
           id?: string
@@ -2390,6 +2661,7 @@ export type Database = {
           transaction_id: string
         }
         Update: {
+          amount_thb?: number | null
           consult_fee?: number | null
           created_at?: string | null
           id?: string
@@ -2419,6 +2691,7 @@ export type Database = {
       transaction_item_staff: {
         Row: {
           agency_id: string | null
+          amount_thb: number | null
           created_at: string | null
           id: string
           role: string
@@ -2429,6 +2702,7 @@ export type Database = {
         }
         Insert: {
           agency_id?: string | null
+          amount_thb?: number | null
           created_at?: string | null
           id?: string
           role: string
@@ -2439,6 +2713,7 @@ export type Database = {
         }
         Update: {
           agency_id?: string | null
+          amount_thb?: number | null
           created_at?: string | null
           id?: string
           role?: string
@@ -2459,7 +2734,7 @@ export type Database = {
             foreignKeyName: "transaction_item_staff_staff_id_fkey"
             columns: ["staff_id"]
             isOneToOne: false
-            referencedRelation: "clinic_staff"
+            referencedRelation: "users"
             referencedColumns: ["id"]
           },
           {
@@ -2545,6 +2820,13 @@ export type Database = {
           unit_price?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "transaction_items_bundle_id_fkey"
+            columns: ["bundle_id"]
+            isOneToOne: false
+            referencedRelation: "bundles"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "transaction_items_sku_id_fkey"
             columns: ["sku_id"]
@@ -2649,6 +2931,9 @@ export type Database = {
           subtotal: number
           total: number
           transaction_no: string
+          void_reason: string | null
+          voided_at: string | null
+          voided_by: string | null
         }
         Insert: {
           approved_at?: string | null
@@ -2673,6 +2958,9 @@ export type Database = {
           subtotal?: number
           total?: number
           transaction_no: string
+          void_reason?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
         }
         Update: {
           approved_at?: string | null
@@ -2697,6 +2985,9 @@ export type Database = {
           subtotal?: number
           total?: number
           transaction_no?: string
+          void_reason?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
         }
         Relationships: [
           {
@@ -2723,6 +3014,13 @@ export type Database = {
           {
             foreignKeyName: "transactions_seller_id_fkey"
             columns: ["seller_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "transactions_voided_by_fkey"
+            columns: ["voided_by"]
             isOneToOne: false
             referencedRelation: "users"
             referencedColumns: ["id"]
@@ -2767,6 +3065,78 @@ export type Database = {
           },
         ]
       }
+      user_dashboard_layouts: {
+        Row: {
+          created_at: string | null
+          dashboard_id: string
+          id: string
+          layout_config: Json | null
+          sort_order: number
+          user_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          dashboard_id: string
+          id?: string
+          layout_config?: Json | null
+          sort_order?: number
+          user_id: string
+        }
+        Update: {
+          created_at?: string | null
+          dashboard_id?: string
+          id?: string
+          layout_config?: Json | null
+          sort_order?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_dashboard_layouts_dashboard_id_fkey"
+            columns: ["dashboard_id"]
+            isOneToOne: false
+            referencedRelation: "dashboards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_dashboard_layouts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_dashboard_overrides: {
+        Row: {
+          dashboard_id: string
+          user_id: string
+        }
+        Insert: {
+          dashboard_id: string
+          user_id: string
+        }
+        Update: {
+          dashboard_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_dashboard_overrides_dashboard_id_fkey"
+            columns: ["dashboard_id"]
+            isOneToOne: false
+            referencedRelation: "dashboards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_dashboard_overrides_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_discount_tiers: {
         Row: {
           id: string
@@ -2799,24 +3169,30 @@ export type Database = {
       user_login_logs: {
         Row: {
           created_at: string | null
+          email: string | null
           id: string
           ip_address: string | null
+          success: boolean
           user_agent: string | null
-          user_id: string
+          user_id: string | null
         }
         Insert: {
           created_at?: string | null
+          email?: string | null
           id?: string
           ip_address?: string | null
+          success?: boolean
           user_agent?: string | null
-          user_id: string
+          user_id?: string | null
         }
         Update: {
           created_at?: string | null
+          email?: string | null
           id?: string
           ip_address?: string | null
+          success?: boolean
           user_agent?: string | null
-          user_id?: string
+          user_id?: string | null
         }
         Relationships: [
           {
@@ -2866,6 +3242,7 @@ export type Database = {
           id: string
           is_active: boolean | null
           last_login_at: string | null
+          role_id: string | null
           staff_no: number
           username: string
         }
@@ -2877,6 +3254,7 @@ export type Database = {
           id: string
           is_active?: boolean | null
           last_login_at?: string | null
+          role_id?: string | null
           staff_no?: number
           username: string
         }
@@ -2888,6 +3266,7 @@ export type Database = {
           id?: string
           is_active?: boolean | null
           last_login_at?: string | null
+          role_id?: string | null
           staff_no?: number
           username?: string
         }
@@ -2897,6 +3276,13 @@ export type Database = {
             columns: ["default_branch_id"]
             isOneToOne: false
             referencedRelation: "branches"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "users_role_id_fkey"
+            columns: ["role_id"]
+            isOneToOne: false
+            referencedRelation: "roles"
             referencedColumns: ["id"]
           },
         ]
@@ -3034,16 +3420,53 @@ export type Database = {
       }
     }
     Functions: {
+      create_pos_transaction: {
+        Args: {
+          p_branches: Json
+          p_consult: Json
+          p_items: Json
+          p_payments: Json
+          p_transaction: Json
+        }
+        Returns: Json
+      }
       generate_contract_no: { Args: never; Returns: string }
-      next_sequence: { Args: { p_key: string }; Returns: number }
       generate_invoice_no: { Args: never; Returns: string }
       generate_job_order_no: { Args: never; Returns: string }
       generate_receipt_no: { Args: never; Returns: string }
-      next_doc_no: { Args: { p_key: string; p_table: string; p_col: string }; Returns: number }
-      rpc_service_balance_lock: { Args: { p_service_balance_id: string; p_qty: number }; Returns: boolean }
-      rpc_service_balance_qty_update: { Args: { p_service_balance_id: string; p_qty_used_delta: number; p_qty_locked_delta: number }; Returns: undefined }
-      rpc_wallet_topup: { Args: { p_member_id: string; p_transaction_id: string; p_amount: number }; Returns: undefined }
-      rpc_wallet_deduct: { Args: { p_member_id: string; p_transaction_id: string; p_amount: number }; Returns: undefined }
+      next_doc_no: {
+        Args: { p_col: string; p_key: string; p_table: string }
+        Returns: number
+      }
+      next_sequence: { Args: { p_key: string }; Returns: number }
+      rpc_service_balance_lock: {
+        Args: { p_qty: number; p_service_balance_id: string }
+        Returns: boolean
+      }
+      rpc_service_balance_qty_update: {
+        Args: {
+          p_qty_locked_delta: number
+          p_qty_used_delta: number
+          p_service_balance_id: string
+        }
+        Returns: undefined
+      }
+      rpc_wallet_deduct: {
+        Args: {
+          p_amount: number
+          p_member_id: string
+          p_transaction_id: string
+        }
+        Returns: undefined
+      }
+      rpc_wallet_topup: {
+        Args: {
+          p_amount: number
+          p_member_id: string
+          p_transaction_id: string
+        }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

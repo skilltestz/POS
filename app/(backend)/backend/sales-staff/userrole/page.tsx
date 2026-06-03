@@ -7,26 +7,54 @@ import { DashboardRegistry, type DashboardContext } from '@/lib/dashboard-regist
 import { useAlert } from '@/lib/alert-context'
 
 const MOCK_CTX: DashboardContext = {
-  dateFrom: '2026-05-01', dateTo: '2026-05-26', branchId: '', loading: false,
+  dateFrom: '2026-05-01', dateTo: '2026-05-31', branchId: '', loading: false,
   hnCount: 1234, opdCount: 56, totalRevenue: 250000, totalTx: 42,
+  newMemberCount: 28,
   branchData: [
     { branch: 'Main Store', revenue: 150000, count: 25 },
-    { branch: 'กรุงเทพมหานคร', revenue: 70000, count: 12 },
+    { branch: 'BKK', revenue: 70000, count: 12 },
     { branch: 'PHUKET', revenue: 30000, count: 5 },
+  ],
+  branchAllocData: [
+    { branch: 'Main Store', revenue: 145000, count: 24 },
+    { branch: 'BKK', revenue: 72000, count: 13 },
+    { branch: 'PHUKET', revenue: 33000, count: 5 },
+  ],
+  branchCashData: [
+    { branch: 'Main Store', revenue: 120000, count: 20 },
+    { branch: 'BKK', revenue: 48000, count: 8 },
+    { branch: 'PHUKET', revenue: 22000, count: 4 },
   ],
   sellerData: [
     { seller: 'admin1234', revenue: 200000, count: 35 },
     { seller: 'sales01', revenue: 50000, count: 7 },
   ],
   serviceCategoryData: [
-    { category: 'Treatment', revenue: 120000, count: 20 },
-    { category: 'Consult', revenue: 30000, count: 10 },
-    { category: 'Aesthetic', revenue: 80000, count: 12 },
+    { category: 'Ulthera', revenue: 120000, count: 10 },
+    { category: 'Treatment', revenue: 85000, count: 20 },
+    { category: 'Filler', revenue: 60000, count: 8 },
+    { category: 'Aesthetic', revenue: 40000, count: 12 },
+    { category: 'Consult', revenue: 25000, count: 10 },
   ],
   productCategoryData: [
     { category: 'Cream', revenue: 25000, count: 8 },
     { category: 'Serum', revenue: 18000, count: 5 },
     { category: 'Supplement', revenue: 12000, count: 4 },
+  ],
+  paymentBreakdownData: [
+    { channel: 'Cash',     amount: 175000, count: 28 },
+    { channel: 'Transfer', amount: 45000,  count: 8  },
+    { channel: 'Credit',   amount: 18000,  count: 4  },
+    { channel: 'Wallet',   amount: 12000,  count: 2  },
+  ],
+  revenueTrendData: [
+    { date: '01/05', cash: 8500,  transfer: 2000, credit: 500,  wallet: 300  },
+    { date: '05/05', cash: 12000, transfer: 3500, credit: 1200, wallet: 500  },
+    { date: '10/05', cash: 9800,  transfer: 2800, credit: 800,  wallet: 400  },
+    { date: '15/05', cash: 15000, transfer: 4200, credit: 1500, wallet: 800  },
+    { date: '20/05', cash: 11200, transfer: 3100, credit: 900,  wallet: 600  },
+    { date: '25/05', cash: 18500, transfer: 5200, credit: 2000, wallet: 1200 },
+    { date: '31/05', cash: 14000, transfer: 3800, credit: 1200, wallet: 700  },
   ],
 }
 
