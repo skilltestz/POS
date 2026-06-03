@@ -47,7 +47,7 @@ const MOCK_CTX: DashboardContext = {
     { channel: 'Credit',   amount: 18000,  count: 4  },
     { channel: 'Wallet',   amount: 12000,  count: 2  },
   ],
-  revenueTrendData: [
+  agencyData: [], revenueTrendData: [
     { date: '01/05', cash: 8500,  transfer: 2000, credit: 500,  wallet: 300  },
     { date: '05/05', cash: 12000, transfer: 3500, credit: 1200, wallet: 500  },
     { date: '10/05', cash: 9800,  transfer: 2800, credit: 800,  wallet: 400  },

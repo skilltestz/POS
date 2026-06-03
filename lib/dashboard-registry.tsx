@@ -1,6 +1,6 @@
 'use client'
 
-import { ReactNode } from 'react'
+import { ReactNode, useState } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell,
   PieChart, Pie, Legend,
@@ -28,6 +28,7 @@ export interface DashboardContext {
   // New chart data
   paymentBreakdownData: { channel: string; amount: number; count: number }[]
   revenueTrendData: { date: string; cash: number; transfer: number; credit: number; wallet: number }[]
+  agencyData: { agency: string; revenue: number; count: number }[]
 }
 
 const BAR_COLORS = ['#6366f1', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#14b8a6']
@@ -280,7 +281,7 @@ function PaymentBreakdownCard({ ctx }: { ctx: DashboardContext }) {
   }
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-5 h-full">
-      <h2 className="text-sm font-semibold text-gray-700 mb-4">รายได้แยกช่องทางชำระ</h2>
+      <h2 className="text-sm font-semibold text-gray-700 mb-4">ช่องทางการชำระเงิน</h2>
       {ctx.loading ? (
         <div className="h-48 flex items-center justify-center text-gray-400 text-sm">กำลังโหลด...</div>
       ) : d.length === 0 ? (
@@ -347,98 +348,80 @@ function PaymentBreakdownCard({ ctx }: { ctx: DashboardContext }) {
 export function HnTotal({ ctx }: { ctx: DashboardContext }) {
   return <StatCard label="จำนวน HN ในระบบ" value={ctx.hnCount !== null ? fmt(ctx.hnCount) : '—'} sub="สมาชิกทั้งหมด" color="emerald" />
 }
-
 export function OpdCount({ ctx }: { ctx: DashboardContext }) {
   return <StatCard label="จำนวนลูกค้าเปิด OPD" value={ctx.loading ? '—' : fmt(ctx.opdCount ?? 0)} sub="ในช่วงเวลาที่เลือก" />
 }
-
 export function RevenueTotal({ ctx }: { ctx: DashboardContext }) {
   return <StatCard label="ยอดขายรวม" value={ctx.loading ? '—' : `฿${fmt(ctx.totalRevenue ?? 0)}`} />
 }
-
 export function TxCount({ ctx }: { ctx: DashboardContext }) {
   return <StatCard label="จำนวน Transaction" value={ctx.loading ? '—' : fmt(ctx.totalTx ?? 0)} />
 }
-
 export function NewMemberCount({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <StatCard
-      label="สมาชิกใหม่"
-      value={ctx.loading ? '—' : fmt(ctx.newMemberCount ?? 0)}
-      sub="ในช่วงเวลาที่เลือก"
-      color="violet"
-    />
-  )
+  return <StatCard label="สมาชิกใหม่" value={ctx.loading ? '—' : fmt(ctx.newMemberCount ?? 0)} sub="ในช่วงเวลาที่เลือก" color="violet" />
 }
-
 export function RevenueBranch({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <ChartCard title="รายได้ตามสาขาที่คีย์" data={ctx.branchData}
-      keyField="branch" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
-  )
+  return <ChartCard title="รายได้ตามสาขาที่คีย์ (Overall)" data={ctx.branchData} keyField="branch" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function RevenueBranchAlloc({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <ChartCard title="รายได้ตามสัดส่วนสาขา" data={ctx.branchAllocData}
-      keyField="branch" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
-  )
+  return <ChartCard title="รายได้ตามสัดส่วนสาขา (Overall)" data={ctx.branchAllocData} keyField="branch" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function BranchCashPerformance({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <ChartCard title="Performance สาขา (Cash only)" data={ctx.branchCashData}
-      keyField="branch" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
-  )
+  return <ChartCard title="รายได้สัดส่วนสาขา (Cash only)" data={ctx.branchCashData} keyField="branch" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function RevenueSeller({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <ChartCard title="รายได้ตามเซลล์ (POS)" data={ctx.sellerData}
-      keyField="seller" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
-  )
+  return <ChartCard title="Performance เซลล์ (Cash)" data={ctx.sellerData} keyField="seller" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function ServiceCategoryChart({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <ChartCard title="ยอดขายบริการตาม Category (Bar)" data={ctx.serviceCategoryData}
-      keyField="category" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
-  )
+  return <ChartCard title="ยอดขายบริการตาม Category (Bar)" data={ctx.serviceCategoryData} keyField="category" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function ProductCategoryChart({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <ChartCard title="ยอดขายสินค้าตาม Category" data={ctx.productCategoryData}
-      keyField="category" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
-  )
+  return <ChartCard title="ยอดขายสินค้าตาม Category" data={ctx.productCategoryData} keyField="category" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function ServiceCategoryPie({ ctx }: { ctx: DashboardContext }) {
-  return (
-    <PieChartCard
-      title="Category บริการขายดี (Pie — Cash)"
-      data={ctx.serviceCategoryData}
-      nameField="category"
-      valueField="revenue"
-      loading={ctx.loading}
-      emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก"
-    />
-  )
+  return <PieChartCard title="Category บริการขายดี (Pie — Cash)" data={ctx.serviceCategoryData} nameField="category" valueField="revenue" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
-
 export function PaymentBreakdownBar({ ctx }: { ctx: DashboardContext }) {
   return <PaymentBreakdownCard ctx={ctx} />
 }
-
 export function RevenueTrendLine({ ctx }: { ctx: DashboardContext }) {
+  return <LineChartCard title="แนวโน้มรายได้รายวัน — Cash / Transfer / Credit / Wallet" data={ctx.revenueTrendData} loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
+}
+
+// ─── Service Category Combo (Bar ↔ Pie toggle) ────────────────────────────────
+
+export function ServiceCategoryCombo({ ctx }: { ctx: DashboardContext }) {
+  const [view, setView] = useState<'bar' | 'pie'>('bar')
   return (
-    <LineChartCard
-      title="แนวโน้มรายได้รายวัน — Cash / Transfer / Credit / Wallet"
-      data={ctx.revenueTrendData}
-      loading={ctx.loading}
-      emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก"
-    />
+    <div className="bg-white rounded-xl border border-gray-200 p-5 h-full">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-sm font-semibold text-gray-700">ยอดขายบริการตาม Category (Cash)</h2>
+        <div className="flex rounded-lg border border-gray-200 overflow-hidden text-xs">
+          <button onClick={() => setView('bar')}
+            className={`px-3 py-1 font-medium transition-colors ${view === 'bar' ? 'bg-indigo-600 text-white' : 'text-gray-500 hover:bg-gray-50'}`}>
+            Bar
+          </button>
+          <button onClick={() => setView('pie')}
+            className={`px-3 py-1 font-medium transition-colors ${view === 'pie' ? 'bg-indigo-600 text-white' : 'text-gray-500 hover:bg-gray-50'}`}>
+            Pie
+          </button>
+        </div>
+      </div>
+      {view === 'bar' ? (
+        <ChartCard title="" data={ctx.serviceCategoryData} keyField="category"
+          loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
+      ) : (
+        <PieChartCard title="" data={ctx.serviceCategoryData} nameField="category"
+          valueField="revenue" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
+      )}
+    </div>
   )
+}
+
+// ─── Agency Revenue ────────────────────────────────────────────────────────────
+
+export function RevenueAgency({ ctx }: { ctx: DashboardContext }) {
+  return <ChartCard title="Performance Agency (Cash)" data={ctx.agencyData} keyField="agency" loading={ctx.loading} emptyText="ไม่มีข้อมูลในช่วงเวลาที่เลือก" />
 }
 
 // ─── Registry ─────────────────────────────────────────────────────────────────
@@ -453,23 +436,23 @@ export interface DashboardEntry {
 
 export const REGISTRY_ENTRIES: DashboardEntry[] = [
   // StatCards
-  { key: 'hn_total',        label: 'จำนวน HN ในระบบ',          description: 'นับสมาชิกทั้งหมดในระบบ',                          component: HnTotal },
-  { key: 'opd_count',       label: 'จำนวน OPD ที่เปิด',         description: 'OPD ภายในช่วงเวลาที่เลือก',                      component: OpdCount },
-  { key: 'revenue_total',   label: 'ยอดขายรวม',                 description: 'รวมยอด confirmed transactions',                   component: RevenueTotal },
-  { key: 'tx_count',        label: 'จำนวน Transaction',         description: 'นับ transaction ที่อนุมัติ',                      component: TxCount },
-  { key: 'new_member_count', label: 'สมาชิกใหม่',              description: 'นับสมาชิกที่สร้างในช่วงเวลาที่เลือก',             component: NewMemberCount },
-  // Bar charts
-  { key: 'revenue_branch',          label: 'รายได้ตามสาขาที่คีย์',          description: 'Bar chart ยอดต่อสาขาที่คีย์บิล',                      component: RevenueBranch,        fullWidth: true },
-  { key: 'revenue_branch_alloc',    label: 'รายได้ตามสัดส่วนสาขา',          description: 'Bar chart ยอดตาม % split ใน transaction_branches',    component: RevenueBranchAlloc,   fullWidth: true },
-  { key: 'branch_cash_performance', label: 'Performance สาขา (Cash)',        description: 'Bar chart ยอด Cash only ต่อสาขา',                     component: BranchCashPerformance, fullWidth: true },
-  { key: 'revenue_seller',          label: 'รายได้ตามเซลล์',                 description: 'Bar chart ยอดต่อเซลล์ (POS)',                         component: RevenueSeller,        fullWidth: true },
-  { key: 'service_category_chart',  label: 'ยอดขายบริการตาม Category (Bar)', description: 'Bar chart ยอดบริการต่อ SKU Service category',          component: ServiceCategoryChart, fullWidth: true },
-  { key: 'product_category_chart',  label: 'ยอดขายสินค้าตาม Category',       description: 'Bar chart ยอดสินค้าต่อ SKU Product category',          component: ProductCategoryChart, fullWidth: true },
-  { key: 'revenue_payment_breakdown', label: 'รายได้แยกช่องทางชำระ',         description: 'Bar chart Cash / Transfer / Credit / Wallet',          component: PaymentBreakdownBar,  fullWidth: true },
-  // Pie chart
-  { key: 'service_category_pie',    label: 'Category บริการขายดี (Pie)',      description: 'Pie chart ยอดบริการตาม Category (Cash)',               component: ServiceCategoryPie,   fullWidth: true },
-  // Line chart
-  { key: 'revenue_trend_line',      label: 'แนวโน้มรายได้รายวัน (Line)',      description: 'Line chart รายวัน แยก Cash/Transfer/Credit/Wallet — TTD/MTD/YTD', component: RevenueTrendLine, fullWidth: true },
+  { key: 'hn_total',         label: 'จำนวน HN ในระบบ',                    description: 'นับสมาชิกทั้งหมดในระบบ',                                        component: HnTotal },
+  { key: 'opd_count',        label: 'จำนวน OPD ที่เปิด',                   description: 'OPD ภายในช่วงเวลาที่เลือก',                                    component: OpdCount },
+  { key: 'revenue_total',    label: 'ยอดขายรวม',                           description: 'รวมยอด confirmed transactions',                                 component: RevenueTotal },
+  { key: 'tx_count',         label: 'จำนวน Transaction',                   description: 'นับ transaction ที่อนุมัติ',                                    component: TxCount },
+  { key: 'new_member_count', label: 'สมาชิกใหม่',                          description: 'นับสมาชิกที่สร้างในช่วงเวลาที่เลือก',                          component: NewMemberCount },
+  // Bar / combo charts
+  { key: 'revenue_branch',            label: 'รายได้ตามสาขาที่คีย์ (Overall)',    description: 'Bar chart ยอดต่อสาขาที่คีย์บิล',                      component: RevenueBranch,         fullWidth: true },
+  { key: 'revenue_branch_alloc',      label: 'รายได้ตามสัดส่วนสาขา (Overall)',    description: 'Bar chart ยอดตาม % split ใน transaction_branches',    component: RevenueBranchAlloc,    fullWidth: true },
+  { key: 'branch_cash_performance',   label: 'รายได้สัดส่วนสาขา (Cash only)',     description: 'Bar chart ยอด Cash only ตาม branch split',            component: BranchCashPerformance, fullWidth: true },
+  { key: 'revenue_seller',            label: 'Performance เซลล์ (Cash)',           description: 'Bar chart cashRatio × net_amount × share_pct ต่อเซลล์', component: RevenueSeller,         fullWidth: true },
+  { key: 'revenue_agency',            label: 'Performance Agency (Cash)',          description: 'Bar chart cashRatio × net_amount × share_pct ต่อ Agency', component: RevenueAgency,       fullWidth: true },
+  { key: 'service_category_chart',    label: 'Category บริการ (Bar)',              description: 'Bar chart ยอดบริการ Cash ต่อ Category',               component: ServiceCategoryChart,  fullWidth: true },
+  { key: 'service_category_pie',      label: 'Category บริการ (Pie)',              description: 'Pie chart ยอดบริการ Cash ต่อ Category',               component: ServiceCategoryPie,    fullWidth: true },
+  { key: 'service_category_combo',    label: 'Category บริการ (Bar / Pie)',        description: 'Toggle Bar ↔ Pie ยอดบริการ Cash ต่อ Category',        component: ServiceCategoryCombo,  fullWidth: true },
+  { key: 'product_category_chart',    label: 'Category สินค้า (Bar)',              description: 'Bar chart ยอดสินค้าต่อ Category',                     component: ProductCategoryChart,  fullWidth: true },
+  { key: 'revenue_payment_breakdown', label: 'ช่องทางการชำระเงิน',                description: 'Bar chart Cash / Transfer / Credit / Wallet',         component: PaymentBreakdownBar,   fullWidth: true },
+  { key: 'revenue_trend_line',        label: 'แนวโน้มรายได้รายวัน (Line)',         description: 'Line chart รายวัน แยก Cash/Transfer/Credit/Wallet',   component: RevenueTrendLine,      fullWidth: true },
 ]
 
 export const DashboardRegistry: Record<string, (props: { ctx: DashboardContext }) => ReactNode> =

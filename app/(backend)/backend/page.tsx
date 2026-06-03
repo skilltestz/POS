@@ -43,6 +43,7 @@ export default function BackendDashboard() {
   const [serviceCategoryData, setServiceCategoryData] = useState<{ category: string; revenue: number; count: number }[]>([])
   const [productCategoryData, setProductCategoryData] = useState<{ category: string; revenue: number; count: number }[]>([])
   const [paymentBreakdownData, setPaymentBreakdownData] = useState<{ channel: string; amount: number; count: number }[]>([])
+  const [agencyData, setAgencyData] = useState<{ agency: string; revenue: number; count: number }[]>([])
 
   // Line chart
   const [revenueTrendData, setRevenueTrendData] = useState<{ date: string; cash: number; transfer: number; credit: number; wallet: number }[]>([])
@@ -132,7 +133,7 @@ export default function BackendDashboard() {
 
         const txIds = rows.map(r => r.id)
         if (txIds.length === 0) {
-          setSellerData([]); setBranchAllocData([]); setServiceCategoryData([])
+          setSellerData([]); setAgencyData([]); setBranchAllocData([]); setServiceCategoryData([])
           setProductCategoryData([]); setBranchCashData([]); setPaymentBreakdownData([])
           setRevenueTrendData([])
           return
@@ -140,12 +141,12 @@ export default function BackendDashboard() {
 
         // ── 2. Parallel: items + payments ─────────────────────────────────
         const needItems =
-          vis.has('revenue_seller') ||
+          vis.has('revenue_seller') || vis.has('revenue_agency') || vis.has('service_category_combo') ||
           vis.has('service_category_chart') || vis.has('service_category_pie') ||
           vis.has('product_category_chart')
         const needPayments =
           vis.has('branch_cash_performance') || vis.has('revenue_payment_breakdown') ||
-          vis.has('revenue_trend_line')
+          vis.has('revenue_trend_line') || vis.has('revenue_seller') || vis.has('revenue_agency')
         const needBranchAllocs =
           vis.has('revenue_branch_alloc') || vis.has('branch_cash_performance')
 
@@ -180,17 +181,34 @@ export default function BackendDashboard() {
         const payments = (payResult.data ?? []) as PayRow[]
         const branchAllocs = (branchAllocResult.data ?? []) as BranchAllocRow[]
 
-        // Group branchAllocs by txId once — reused by both branch_alloc and branch_cash
+        // Group branchAllocs by txId
         const branchAllocByTx = new Map<string, BranchAllocRow[]>()
         for (const b of branchAllocs) {
           const arr = branchAllocByTx.get(b.transaction_id) ?? []
           arr.push(b); branchAllocByTx.set(b.transaction_id, arr)
         }
 
+        // Cash ratio per tx: cashSum(cash/credit/transfer) / allPaid  (same as report-utils)
+        const CASH_TYPES_SET = new Set(['cash', 'credit', 'transfer'])
+        const txCashRatioMap = new Map<string, number>()
+        if (needPayments) {
+          const txPayMap = new Map<string, { all: number; cash: number }>()
+          for (const p of payments) {
+            const prev = txPayMap.get(p.transaction_id) ?? { all: 0, cash: 0 }
+            txPayMap.set(p.transaction_id, {
+              all: prev.all + p.amount,
+              cash: prev.cash + (CASH_TYPES_SET.has(p.channel_type) ? p.amount : 0),
+            })
+          }
+          for (const [txId, { all, cash }] of txPayMap) {
+            txCashRatioMap.set(txId, all > 0 ? cash / all : 0)
+          }
+        }
+
         // ── 3. Process items ───────────────────────────────────────────────
 
         // Service Category (Cash only via payment_cash)
-        if (vis.has('service_category_chart') || vis.has('service_category_pie')) {
+        if (vis.has('service_category_chart') || vis.has('service_category_pie') || vis.has('service_category_combo')) {
           const catMap = new Map<string, { category: string; revenue: number; count: number }>()
           for (const r of items) {
             if (r.sku_kind !== 'service') continue
@@ -215,14 +233,15 @@ export default function BackendDashboard() {
           setProductCategoryData([...catMap.values()].sort((a, b) => b.revenue - a.revenue))
         }
 
-        // Seller data
-        if (vis.has('revenue_seller') && items.length > 0) {
+        // Seller + Agency data — uses cashRatio × net_amount × share_pct
+        const needStaff = (vis.has('revenue_seller') || vis.has('revenue_agency')) && items.length > 0
+        if (needStaff) {
           const itemMap = new Map(items.map(i => [i.id, i]))
           const itemIds = items.map(i => i.id)
 
-          type StaffRow = { staff_name: string; share_pct: number; transaction_item_id: string }
+          type StaffRow = { staff_name: string; share_pct: number; transaction_item_id: string; agency_id: string | null }
           const { data: staffData } = await sb.from('transaction_item_staff')
-            .select('staff_name, share_pct, transaction_item_id')
+            .select('staff_name, share_pct, transaction_item_id, agency_id')
             .eq('role', 'sales')
             .in('transaction_item_id', itemIds)
 
@@ -232,29 +251,40 @@ export default function BackendDashboard() {
             arr.push(s); staffByItem.set(s.transaction_item_id, arr)
           }
 
-          const sellerAllocMap = new Map<string, { seller: string; revenue: number; txIds: Set<string> }>()
+          const sellerMap = new Map<string, { seller: string; revenue: number; txSet: Set<string> }>()
+          const agencyMap = new Map<string, { agency: string; revenue: number; count: number }>()
+
           for (const [itemId, entries] of staffByItem) {
             const item = itemMap.get(itemId)
             if (!item) continue
-            const itemTotal = item.net_amount > 0 ? item.net_amount : item.subtotal
+            const cashRatio = txCashRatioMap.get(item.transaction_id) ?? 0
+            const itemPerf = (item.net_amount > 0 ? item.net_amount : item.subtotal) * cashRatio
             const txId = item.transaction_id
-            const floored = entries.map(s => Math.floor(itemTotal * s.share_pct / 100 * 100) / 100)
-            const sumFloored = floored.reduce((a, b) => a + b, 0)
-            const remainder = Math.round((itemTotal - sumFloored) * 100) / 100
-            let maxIdx = 0
-            entries.forEach((s, i) => { if (s.share_pct > entries[maxIdx].share_pct) maxIdx = i })
-            floored[maxIdx] = Math.round((floored[maxIdx] + remainder) * 100) / 100
-            entries.forEach((s, i) => {
-              const prev = sellerAllocMap.get(s.staff_name) ?? { seller: s.staff_name, revenue: 0, txIds: new Set<string>() }
-              const newTxIds = new Set(prev.txIds); newTxIds.add(txId)
-              sellerAllocMap.set(s.staff_name, { seller: s.staff_name, revenue: Math.round((prev.revenue + floored[i]) * 100) / 100, txIds: newTxIds })
-            })
+
+            for (const s of entries) {
+              const perf = Math.round(itemPerf * s.share_pct / 100 * 100) / 100
+              if (s.agency_id) {
+                // Agency entry
+                if (vis.has('revenue_agency')) {
+                  const name = s.staff_name || 'Unknown'
+                  const prev = agencyMap.get(name) ?? { agency: name, revenue: 0, count: 0 }
+                  agencyMap.set(name, { ...prev, revenue: Math.round((prev.revenue + perf) * 100) / 100, count: prev.count + 1 })
+                }
+              } else {
+                // Staff entry
+                if (vis.has('revenue_seller')) {
+                  const prev = sellerMap.get(s.staff_name) ?? { seller: s.staff_name, revenue: 0, txSet: new Set<string>() }
+                  const txSet = new Set(prev.txSet); txSet.add(txId)
+                  sellerMap.set(s.staff_name, { seller: s.staff_name, revenue: Math.round((prev.revenue + perf) * 100) / 100, txSet })
+                }
+              }
+            }
           }
-          setSellerData(
-            [...sellerAllocMap.values()]
-              .map(v => ({ seller: v.seller, revenue: v.revenue, count: v.txIds.size }))
-              .sort((a, b) => b.revenue - a.revenue)
-          )
+
+          if (vis.has('revenue_seller'))
+            setSellerData([...sellerMap.values()].map(v => ({ seller: v.seller, revenue: v.revenue, count: v.txSet.size })).sort((a, b) => b.revenue - a.revenue))
+          if (vis.has('revenue_agency'))
+            setAgencyData([...agencyMap.values()].sort((a, b) => b.revenue - a.revenue))
         }
 
         // Branch alloc (total × share_pct)
@@ -357,7 +387,7 @@ export default function BackendDashboard() {
     hnCount, opdCount, totalRevenue, totalTx, newMemberCount,
     branchData, branchAllocData, branchCashData,
     sellerData, serviceCategoryData, productCategoryData,
-    paymentBreakdownData, revenueTrendData,
+    paymentBreakdownData, revenueTrendData, agencyData,
   }
 
   if (layouts !== null && layouts.length === 0) {
