@@ -7,12 +7,17 @@ import { DashboardRegistry, FULL_WIDTH_KEYS, type DashboardContext } from '@/lib
 interface Branch { id: string; name: string; code: string }
 interface UserLayout { id: string; sort_order: number; dashboard_key: string; dashboard_name: string }
 
-function today(): string {
-  return new Date().toISOString().slice(0, 10)
-}
+function today(): string { return new Date().toISOString().slice(0, 10) }
 function firstOfMonth(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
+}
+function bkkDate(isoStr: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date(isoStr))
+}
+function fmtDate(iso: string): string {
+  const [, m, d] = iso.split('-')
+  return `${d}/${m}`
 }
 
 export default function BackendDashboard() {
@@ -20,18 +25,29 @@ export default function BackendDashboard() {
   const [dateTo, setDateTo] = useState(today())
   const [branchId, setBranchId] = useState('')
   const [branches, setBranches] = useState<Branch[]>([])
-
   const [layouts, setLayouts] = useState<UserLayout[] | null>(null)
   const [loading, setLoading] = useState(true)
+
+  // Stat cards
   const [hnCount, setHnCount] = useState<number | null>(null)
   const [opdCount, setOpdCount] = useState<number | null>(null)
   const [totalRevenue, setTotalRevenue] = useState<number | null>(null)
   const [totalTx, setTotalTx] = useState<number | null>(null)
+  const [newMemberCount, setNewMemberCount] = useState<number | null>(null)
+
+  // Bar charts
   const [branchData, setBranchData] = useState<{ branch: string; revenue: number; count: number }[]>([])
   const [branchAllocData, setBranchAllocData] = useState<{ branch: string; revenue: number; count: number }[]>([])
+  const [branchCashData, setBranchCashData] = useState<{ branch: string; revenue: number; count: number }[]>([])
   const [sellerData, setSellerData] = useState<{ seller: string; revenue: number; count: number }[]>([])
+  const [serviceCategoryData, setServiceCategoryData] = useState<{ category: string; revenue: number; count: number }[]>([])
+  const [productCategoryData, setProductCategoryData] = useState<{ category: string; revenue: number; count: number }[]>([])
+  const [paymentBreakdownData, setPaymentBreakdownData] = useState<{ channel: string; amount: number; count: number }[]>([])
 
-  // Initial mount: load user layouts + branches + HN
+  // Line chart
+  const [revenueTrendData, setRevenueTrendData] = useState<{ date: string; cash: number; transfer: number; credit: number; wallet: number }[]>([])
+
+  // ── Mount: load layouts + branches + HN ───────────────────────────────────
   useEffect(() => {
     const sb = createClient()
     sb.auth.getUser().then(async ({ data: { user } }) => {
@@ -42,22 +58,20 @@ export default function BackendDashboard() {
         .eq('user_id', user.id)
         .order('sort_order', { ascending: true })
 
-      const mapped = (layoutRows ?? []).map((r: { id: string; sort_order: number; dashboards: { dashboard_key: string; name: string } | { dashboard_key: string; name: string }[] | null }) => {
+      const mapped = (layoutRows ?? []).map((r: {
+        id: string; sort_order: number
+        dashboards: { dashboard_key: string; name: string } | { dashboard_key: string; name: string }[] | null
+      }) => {
         const d = Array.isArray(r.dashboards) ? r.dashboards[0] : r.dashboards
         return { id: r.id, sort_order: r.sort_order, dashboard_key: d?.dashboard_key ?? '', dashboard_name: d?.name ?? '' }
       }).filter(r => r.dashboard_key)
       setLayouts(mapped)
     })
-
-    sb.from('branches').select('id, name, code').order('name').then(({ data }) => {
-      setBranches(data ?? [])
-    })
-    sb.from('members').select('id', { count: 'exact', head: true }).then(({ count }) => {
-      setHnCount(count ?? 0)
-    })
+    sb.from('branches').select('id, name, code').order('name').then(({ data }) => setBranches(data ?? []))
+    sb.from('members').select('id', { count: 'exact', head: true }).then(({ count }) => setHnCount(count ?? 0))
   }, [])
 
-  // Reload date-filtered data on filter change
+  // ── Filter change: reload chart data ─────────────────────────────────────
   useEffect(() => {
     if (!layouts) return
     const sb = createClient()
@@ -65,24 +79,40 @@ export default function BackendDashboard() {
     const to = `${dateTo}T23:59:59+00:00`
     setLoading(true)
 
-    const visibleKeys = new Set(layouts.map(l => l.dashboard_key))
-    const promises: Promise<void>[] = []
+    const vis = new Set(layouts.map(l => l.dashboard_key))
+    const promises: PromiseLike<void>[] = []
 
-    if (visibleKeys.has('opd_count')) {
+    // ── OPD count ──────────────────────────────────────────────────────────
+    if (vis.has('opd_count')) {
       let q = sb.from('opd_visits').select('member_id', { count: 'exact', head: true })
         .is('cancelled_at', null).gte('created_at', from).lte('created_at', to)
       if (branchId) q = q.eq('branch_id', branchId)
       promises.push(q.then(({ count }) => { setOpdCount(count ?? 0) }))
     }
 
-    const needRevenue = visibleKeys.has('revenue_total') || visibleKeys.has('tx_count') ||
-                        visibleKeys.has('revenue_branch') || visibleKeys.has('revenue_seller') ||
-                        visibleKeys.has('revenue_branch_alloc')
+    // ── New members ────────────────────────────────────────────────────────
+    if (vis.has('new_member_count')) {
+      promises.push(
+        sb.from('members').select('id', { count: 'exact', head: true })
+          .gte('created_at', from).lte('created_at', to)
+          .then(({ count }) => { setNewMemberCount(count ?? 0) })
+      )
+    }
+
+    // ── Revenue block (needs confirmed transactions) ───────────────────────
+    const needRevenue =
+      vis.has('revenue_total') || vis.has('tx_count') ||
+      vis.has('revenue_branch') || vis.has('revenue_seller') || vis.has('revenue_branch_alloc') ||
+      vis.has('service_category_chart') || vis.has('service_category_pie') ||
+      vis.has('product_category_chart') || vis.has('branch_cash_performance') ||
+      vis.has('revenue_payment_breakdown') || vis.has('revenue_trend_line')
+
     if (needRevenue) {
       promises.push((async () => {
-        type TxRow = { id: string; total: number; branches: { name: string } | null }
+        // ── 1. Fetch transactions ──────────────────────────────────────────
+        type TxRow = { id: string; total: number; created_at: string; branches: { name: string } | null }
         let q = sb.from('transactions')
-          .select('id, total, branches(name)')
+          .select('id, total, created_at, branches(name)')
           .eq('status', 'confirmed').gte('created_at', from).lte('created_at', to)
         if (branchId) q = q.eq('branch_id', branchId)
         const { data } = await q
@@ -91,36 +121,90 @@ export default function BackendDashboard() {
         setTotalRevenue(rows.reduce((s, r) => s + (r.total ?? 0), 0))
         setTotalTx(rows.length)
 
-        // รายได้ตามสาขาที่คีย์ — by transactions.branch_id
+        // รายได้ตามสาขาที่คีย์
         const branchMap = new Map<string, { branch: string; revenue: number; count: number }>()
         for (const r of rows) {
           const name = r.branches?.name ?? 'Unknown'
           const prev = branchMap.get(name) ?? { branch: name, revenue: 0, count: 0 }
           branchMap.set(name, { ...prev, revenue: prev.revenue + (r.total ?? 0), count: prev.count + 1 })
         }
-        setBranchData(Array.from(branchMap.values()).sort((a, b) => b.revenue - a.revenue))
+        setBranchData([...branchMap.values()].sort((a, b) => b.revenue - a.revenue))
 
         const txIds = rows.map(r => r.id)
-        const txTotalMap = new Map(rows.map(r => [r.id, r.total ?? 0]))
-
         if (txIds.length === 0) {
-          setSellerData([])
-          setBranchAllocData([])
+          setSellerData([]); setBranchAllocData([]); setServiceCategoryData([])
+          setProductCategoryData([]); setBranchCashData([]); setPaymentBreakdownData([])
+          setRevenueTrendData([])
           return
         }
 
-        // Fetch transaction_items for alloc base amounts
-        type ItemRow = { id: string; transaction_id: string; net_amount: number; subtotal: number }
-        const { data: itemData } = await sb.from('transaction_items')
-          .select('id, transaction_id, net_amount, subtotal')
-          .in('transaction_id', txIds)
-        const itemMap = new Map((itemData ?? []).map(i => [i.id, i as ItemRow]))
-        const itemIds = (itemData ?? []).map(i => i.id)
+        // ── 2. Parallel: items + payments ─────────────────────────────────
+        const needItems =
+          vis.has('revenue_seller') || vis.has('revenue_branch_alloc') ||
+          vis.has('service_category_chart') || vis.has('service_category_pie') ||
+          vis.has('product_category_chart')
+        const needPayments =
+          vis.has('branch_cash_performance') || vis.has('revenue_payment_breakdown') ||
+          vis.has('revenue_trend_line')
 
-        // รายได้ตามเซลล์ (POS) — by transaction_item_staff where role='sales'
-        type StaffRow = { staff_name: string; share_pct: number; transaction_item_id: string }
-        const sellerAllocMap = new Map<string, { seller: string; revenue: number; txIds: Set<string> }>()
-        if (itemIds.length > 0) {
+        type ItemRow = {
+          id: string; transaction_id: string
+          net_amount: number; subtotal: number
+          category_name: string; sku_kind: string; payment_cash: number
+        }
+        type PayRow = { transaction_id: string; channel_type: string; amount: number }
+
+        const [itemResult, payResult] = await Promise.all([
+          needItems
+            ? sb.from('transaction_items')
+                .select('id, transaction_id, net_amount, subtotal, category_name, sku_kind, payment_cash')
+                .in('transaction_id', txIds)
+            : Promise.resolve({ data: null as ItemRow[] | null }),
+          needPayments
+            ? sb.from('transaction_payments')
+                .select('transaction_id, channel_type, amount')
+                .in('transaction_id', txIds)
+                .not('is_complimentary', 'eq', true)
+            : Promise.resolve({ data: null as PayRow[] | null }),
+        ])
+
+        const items = (itemResult.data ?? []) as ItemRow[]
+        const payments = (payResult.data ?? []) as PayRow[]
+
+        // ── 3. Process items ───────────────────────────────────────────────
+
+        // Service Category (Cash only via payment_cash)
+        if (vis.has('service_category_chart') || vis.has('service_category_pie')) {
+          const catMap = new Map<string, { category: string; revenue: number; count: number }>()
+          for (const r of items) {
+            if (r.sku_kind !== 'service') continue
+            const name = r.category_name || 'ไม่ระบุ'
+            const prev = catMap.get(name) ?? { category: name, revenue: 0, count: 0 }
+            catMap.set(name, { ...prev, revenue: prev.revenue + (r.payment_cash ?? 0), count: prev.count + 1 })
+          }
+          setServiceCategoryData(
+            [...catMap.values()].filter(v => v.revenue > 0).sort((a, b) => b.revenue - a.revenue)
+          )
+        }
+
+        // Product Category (net_amount)
+        if (vis.has('product_category_chart')) {
+          const catMap = new Map<string, { category: string; revenue: number; count: number }>()
+          for (const r of items) {
+            if (r.sku_kind !== 'product') continue
+            const name = r.category_name || 'ไม่ระบุ'
+            const prev = catMap.get(name) ?? { category: name, revenue: 0, count: 0 }
+            catMap.set(name, { ...prev, revenue: prev.revenue + (r.net_amount ?? 0), count: prev.count + 1 })
+          }
+          setProductCategoryData([...catMap.values()].sort((a, b) => b.revenue - a.revenue))
+        }
+
+        // Seller data
+        if (vis.has('revenue_seller') && items.length > 0) {
+          const itemMap = new Map(items.map(i => [i.id, i]))
+          const itemIds = items.map(i => i.id)
+
+          type StaffRow = { staff_name: string; share_pct: number; transaction_item_id: string }
           const { data: staffData } = await sb.from('transaction_item_staff')
             .select('staff_name, share_pct, transaction_item_id')
             .eq('role', 'sales')
@@ -129,75 +213,122 @@ export default function BackendDashboard() {
           const staffByItem = new Map<string, StaffRow[]>()
           for (const s of (staffData ?? []) as StaffRow[]) {
             const arr = staffByItem.get(s.transaction_item_id) ?? []
-            arr.push(s)
-            staffByItem.set(s.transaction_item_id, arr)
+            arr.push(s); staffByItem.set(s.transaction_item_id, arr)
           }
 
+          const sellerAllocMap = new Map<string, { seller: string; revenue: number; txIds: Set<string> }>()
           for (const [itemId, entries] of staffByItem) {
             const item = itemMap.get(itemId)
             if (!item) continue
             const itemTotal = item.net_amount > 0 ? item.net_amount : item.subtotal
             const txId = item.transaction_id
-
-            // Largest Remainder Method — floor to 2dp, assign remainder to highest share_pct
             const floored = entries.map(s => Math.floor(itemTotal * s.share_pct / 100 * 100) / 100)
             const sumFloored = floored.reduce((a, b) => a + b, 0)
             const remainder = Math.round((itemTotal - sumFloored) * 100) / 100
             let maxIdx = 0
             entries.forEach((s, i) => { if (s.share_pct > entries[maxIdx].share_pct) maxIdx = i })
             floored[maxIdx] = Math.round((floored[maxIdx] + remainder) * 100) / 100
-
             entries.forEach((s, i) => {
               const prev = sellerAllocMap.get(s.staff_name) ?? { seller: s.staff_name, revenue: 0, txIds: new Set<string>() }
-              const newTxIds = new Set(prev.txIds)
-              newTxIds.add(txId)
-              sellerAllocMap.set(s.staff_name, {
-                seller: s.staff_name,
-                revenue: Math.round((prev.revenue + floored[i]) * 100) / 100,
-                txIds: newTxIds,
-              })
+              const newTxIds = new Set(prev.txIds); newTxIds.add(txId)
+              sellerAllocMap.set(s.staff_name, { seller: s.staff_name, revenue: Math.round((prev.revenue + floored[i]) * 100) / 100, txIds: newTxIds })
             })
           }
-        }
-        setSellerData(
-          Array.from(sellerAllocMap.values())
-            .map(v => ({ seller: v.seller, revenue: v.revenue, count: v.txIds.size }))
-            .sort((a, b) => b.revenue - a.revenue)
-        )
-
-        // รายได้ตามสัดส่วนสาขา — by transaction_branches.share_pct × transactions.total
-        type BranchAllocRow = { branch_name: string; share_pct: number; transaction_id: string }
-        const { data: branchAllocRows } = await sb.from('transaction_branches')
-          .select('branch_name, share_pct, transaction_id')
-          .in('transaction_id', txIds)
-
-        const branchAllocByTx = new Map<string, BranchAllocRow[]>()
-        for (const b of (branchAllocRows ?? []) as BranchAllocRow[]) {
-          const arr = branchAllocByTx.get(b.transaction_id) ?? []
-          arr.push(b)
-          branchAllocByTx.set(b.transaction_id, arr)
+          setSellerData(
+            [...sellerAllocMap.values()]
+              .map(v => ({ seller: v.seller, revenue: v.revenue, count: v.txIds.size }))
+              .sort((a, b) => b.revenue - a.revenue)
+          )
         }
 
-        const branchAllocTotals = new Map<string, { branch: string; revenue: number; count: number }>()
-        for (const [txId, branches] of branchAllocByTx) {
-          const txTotal = txTotalMap.get(txId) ?? 0
-          const floored = branches.map(b => Math.floor(txTotal * b.share_pct / 100 * 100) / 100)
-          const sumFloored = floored.reduce((a, b) => a + b, 0)
-          const remainder = Math.round((txTotal - sumFloored) * 100) / 100
-          let maxIdx = 0
-          branches.forEach((b, i) => { if (b.share_pct > branches[maxIdx].share_pct) maxIdx = i })
-          floored[maxIdx] = Math.round((floored[maxIdx] + remainder) * 100) / 100
+        // Branch alloc
+        if (vis.has('revenue_branch_alloc')) {
+          type BranchAllocRow = { branch_name: string; share_pct: number; transaction_id: string }
+          const txTotalMap = new Map(rows.map(r => [r.id, r.total ?? 0]))
+          const { data: branchAllocRows } = await sb.from('transaction_branches')
+            .select('branch_name, share_pct, transaction_id')
+            .in('transaction_id', txIds)
 
-          branches.forEach((b, i) => {
-            const prev = branchAllocTotals.get(b.branch_name) ?? { branch: b.branch_name, revenue: 0, count: 0 }
-            branchAllocTotals.set(b.branch_name, {
-              branch: b.branch_name,
-              revenue: Math.round((prev.revenue + floored[i]) * 100) / 100,
-              count: prev.count + 1,
+          const branchAllocByTx = new Map<string, BranchAllocRow[]>()
+          for (const b of (branchAllocRows ?? []) as BranchAllocRow[]) {
+            const arr = branchAllocByTx.get(b.transaction_id) ?? []
+            arr.push(b); branchAllocByTx.set(b.transaction_id, arr)
+          }
+
+          const branchAllocTotals = new Map<string, { branch: string; revenue: number; count: number }>()
+          for (const [txId, branches] of branchAllocByTx) {
+            const txTotal = txTotalMap.get(txId) ?? 0
+            const floored = branches.map(b => Math.floor(txTotal * b.share_pct / 100 * 100) / 100)
+            const sumFloored = floored.reduce((a, b) => a + b, 0)
+            const remainder = Math.round((txTotal - sumFloored) * 100) / 100
+            let maxIdx = 0
+            branches.forEach((b, i) => { if (b.share_pct > branches[maxIdx].share_pct) maxIdx = i })
+            floored[maxIdx] = Math.round((floored[maxIdx] + remainder) * 100) / 100
+            branches.forEach((b, i) => {
+              const prev = branchAllocTotals.get(b.branch_name) ?? { branch: b.branch_name, revenue: 0, count: 0 }
+              branchAllocTotals.set(b.branch_name, { branch: b.branch_name, revenue: Math.round((prev.revenue + floored[i]) * 100) / 100, count: prev.count + 1 })
             })
-          })
+          }
+          setBranchAllocData([...branchAllocTotals.values()].sort((a, b) => b.revenue - a.revenue))
         }
-        setBranchAllocData(Array.from(branchAllocTotals.values()).sort((a, b) => b.revenue - a.revenue))
+
+        // ── 4. Process payments ────────────────────────────────────────────
+
+        if (payments.length > 0) {
+          const txBranchMap = new Map(rows.map(r => [r.id, r.branches?.name ?? 'Unknown']))
+          const txDateMap = new Map(rows.map(r => [r.id, bkkDate(r.created_at)]))
+
+          // Branch cash performance
+          if (vis.has('branch_cash_performance')) {
+            const cashMap = new Map<string, { branch: string; revenue: number; count: number }>()
+            for (const p of payments) {
+              if (p.channel_type !== 'cash') continue
+              const bn = txBranchMap.get(p.transaction_id) ?? 'Unknown'
+              const prev = cashMap.get(bn) ?? { branch: bn, revenue: 0, count: 0 }
+              cashMap.set(bn, { ...prev, revenue: prev.revenue + p.amount, count: prev.count + 1 })
+            }
+            setBranchCashData([...cashMap.values()].sort((a, b) => b.revenue - a.revenue))
+          }
+
+          // Payment breakdown
+          if (vis.has('revenue_payment_breakdown')) {
+            const typeMap = new Map<string, { channel: string; amount: number; count: number }>()
+            const labels: Record<string, string> = { cash: 'Cash', transfer: 'Transfer', credit: 'Credit', wallet: 'Wallet' }
+            for (const p of payments) {
+              const key = p.channel_type
+              const label = labels[key] ?? key
+              const prev = typeMap.get(key) ?? { channel: label, amount: 0, count: 0 }
+              typeMap.set(key, { ...prev, amount: prev.amount + p.amount, count: prev.count + 1 })
+            }
+            const order = ['cash', 'transfer', 'credit', 'wallet']
+            setPaymentBreakdownData([
+              ...order.filter(k => typeMap.has(k)).map(k => typeMap.get(k)!),
+              ...[...typeMap.entries()].filter(([k]) => !order.includes(k)).map(([, v]) => v),
+            ])
+          }
+
+          // Revenue trend line
+          if (vis.has('revenue_trend_line')) {
+            type DayData = { date: string; cash: number; transfer: number; credit: number; wallet: number }
+            const dayMap = new Map<string, DayData>()
+            for (const p of payments) {
+              const iso = txDateMap.get(p.transaction_id)
+              if (!iso) continue
+              const d = dayMap.get(iso) ?? { date: iso, cash: 0, transfer: 0, credit: 0, wallet: 0 }
+              const u = { ...d }
+              if (p.channel_type === 'cash') u.cash += p.amount
+              else if (p.channel_type === 'transfer') u.transfer += p.amount
+              else if (p.channel_type === 'credit') u.credit += p.amount
+              else if (p.channel_type === 'wallet') u.wallet += p.amount
+              dayMap.set(iso, u)
+            }
+            setRevenueTrendData(
+              [...dayMap.entries()]
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([iso, d]) => ({ ...d, date: fmtDate(iso) }))
+            )
+          }
+        }
       })())
     }
 
@@ -206,17 +337,12 @@ export default function BackendDashboard() {
 
   const ctx: DashboardContext = {
     dateFrom, dateTo, branchId, loading,
-    hnCount, opdCount, totalRevenue, totalTx,
-    newMemberCount: null,
-    branchData, branchAllocData, branchCashData: [],
-    sellerData,
-    serviceCategoryData: [], productCategoryData: [],
-    paymentBreakdownData: [], revenueTrendData: [],
+    hnCount, opdCount, totalRevenue, totalTx, newMemberCount,
+    branchData, branchAllocData, branchCashData,
+    sellerData, serviceCategoryData, productCategoryData,
+    paymentBreakdownData, revenueTrendData,
   }
 
-  // No dashboards configured → render a completely blank page.
-  // Header, filters, and any UI chrome only appear once the user
-  // (or their role) has at least one dashboard assigned.
   if (layouts !== null && layouts.length === 0) {
     return <div className="h-full" />
   }
@@ -253,7 +379,7 @@ export default function BackendDashboard() {
         </div>
       </div>
 
-      {/* Loading state */}
+      {/* Loading skeleton */}
       {layouts === null && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[0, 1, 2, 3].map(i => (
