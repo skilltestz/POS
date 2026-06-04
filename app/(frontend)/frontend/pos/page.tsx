@@ -473,14 +473,14 @@ export default function PosPage() {
           flatRows.push({ cartSkuId: item.sku.id, skuId: item.sku.id, serviceId: item.sku.service_id, skuName: item.sku.name, displayName: item.sku.display_name ?? null, unit: item.sku.unit ?? null, skuKind: 'bundle', unitPrice: item.unitPrice, qty: item.qty, lineSubtotal: lineSubtotals[idx], itemDiscount, netAmount: itemNet, paymentCash: pc, paymentDeposit: r4(itemNet - pc), bundleId: item.sku.id, bundleCode: item.sku.service_id, categoryName: null, groupName: null, typeName: null, staff: item.staff })
           return
         }
-        // Distribute bundle net proportionally by face_value (per-unit weight).
-        // True subtotal = face_value × bi.qty × cart_qty; discount derived from subtotal − net.
-        const faceTotal = bItems.reduce((s, bi) => s + bi.face_value, 0) || 1
+        // Distribute bundle net proportionally by line subtotal weight (face_value × qty × cart_qty).
+        // Using face_value alone ignores qty, causing discount to shift between items when qtys differ.
+        const totalBiLineSub = bItems.reduce((s, bi) => s + bi.face_value * bi.qty * item.qty, 0) || 1
         let usedNet = 0
         bItems.forEach((bi, biIdx) => {
           const isLast = biIdx === bItems.length - 1
           const biLineSub = r4(bi.face_value * bi.qty * item.qty)
-          const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * bi.face_value / faceTotal)
+          const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * biLineSub / totalBiLineSub)
           if (!isLast) { usedNet = r4(usedNet + biNet) }
           const biDiscount = r4(biLineSub - biNet)
           const pc = allComplimentary ? 0 : r4(cashRatio * biNet)
