@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { ClipboardCheck, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp } from 'lucide-react'
+import { ClipboardCheck, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, CalendarClock, X } from 'lucide-react'
 import { loadUserPermissions, can, BACKEND_FEATURES, type AnyFeature } from '@/lib/permissions'
 import type { Tables } from '@/types/database'
 
@@ -43,6 +43,129 @@ function todayBKK() {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' })
 }
 
+// ISO/now → "YYYY-MM-DDTHH:mm" in Asia/Bangkok wall-clock for <input type="datetime-local">
+function toBkkInput(iso: string | null): string {
+  const d = iso ? new Date(iso) : new Date()
+  return d.toLocaleString('sv-SE', { timeZone: 'Asia/Bangkok' }).slice(0, 16).replace(' ', 'T')
+}
+
+type DateEditLog = {
+  old_date: string
+  new_date: string
+  edit_round: number
+  edited_by_username: string
+  edited_at: string
+}
+
+function EditTxDateModal({
+  tx, onClose, onSaved,
+}: {
+  tx: Transaction
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [value, setValue] = useState(() => toBkkInput(tx.created_at))
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
+  const [logs, setLogs] = useState<DateEditLog[]>([])
+  const maxVal = toBkkInput(null)
+
+  useEffect(() => {
+    const loadLogs = async () => {
+      const sb = createClient()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data } = await (sb as any)
+        .from('transaction_date_edit_logs')
+        .select('old_date, new_date, edit_round, edited_by_username, edited_at')
+        .eq('transaction_id', tx.id)
+        .order('edit_round', { ascending: true })
+      setLogs((data as DateEditLog[]) ?? [])
+    }
+    loadLogs()
+  }, [tx.id])
+
+  const submit = async () => {
+    if (!value) { setErr('เลือกวันก่อน'); return }
+    const iso = `${value}:00+07:00`
+    if (Date.parse(iso) > Date.now()) { setErr('ห้ามเลือกวันในอนาคต'); return }
+    setSaving(true); setErr('')
+    const res = await fetch('/api/approvals/edit-date', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transaction_id: tx.id, new_date: iso }),
+    })
+    const d = await res.json()
+    setSaving(false)
+    if (!res.ok) { setErr(d.error ?? 'แก้ไม่สำเร็จ'); return }
+    onSaved()
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b">
+          <div className="flex items-center gap-2">
+            <CalendarClock size={18} className="text-indigo-600" />
+            <h2 className="text-base font-bold text-gray-900">แก้ไขวันทำรายการ</h2>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="px-5 py-4 space-y-4">
+          <div className="flex items-center gap-2 flex-wrap text-sm">
+            <span className="font-mono font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">{tx.transaction_no}</span>
+            <span className="text-gray-400">วันปัจจุบัน:</span>
+            <span className="text-gray-700">{fmtDate(tx.created_at)}</span>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-500 mb-1.5">เลือกวัน/เวลาใหม่ (ย้อนหลังเท่านั้น)</label>
+            <input
+              type="datetime-local"
+              value={value}
+              max={maxVal}
+              onChange={e => setValue(e.target.value)}
+              className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+
+          {err && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{err}</div>}
+
+          {logs.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">ประวัติการแก้ไข</p>
+              <div className="space-y-1.5">
+                {logs.map(l => (
+                  <div key={l.edit_round} className="text-xs text-gray-600 flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 font-bold">{l.edit_round}</span>
+                    <span className="text-gray-400">{fmtDate(l.old_date)}</span>
+                    <span className="text-gray-400">→</span>
+                    <span className="text-gray-800 font-medium">{fmtDate(l.new_date)}</span>
+                    <span className="text-gray-400">โดย {l.edited_by_username}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button onClick={onClose} className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50">
+              ยกเลิก
+            </button>
+            <button onClick={submit} disabled={saving}
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
+              {saving ? '...' : 'บันทึก'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function ApprovalsPage() {
   const [txns, setTxns] = useState<Transaction[]>([])
@@ -55,6 +178,7 @@ export default function ApprovalsPage() {
   const [dateTo, setDateTo] = useState(todayBKK)
   const [userPerms, setUserPerms] = useState<Set<AnyFeature> | null>(null)
   const [contractFilter, setContractFilter] = useState<'cc' | 'cp' | 'both'>('both')
+  const [editDateTx, setEditDateTx] = useState<Transaction | null>(null)
   useEffect(() => {
     const loadPerms = async () => {
       const supabase = createClient()
@@ -73,6 +197,7 @@ export default function ApprovalsPage() {
 
   const canSeeCC = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_CC) : false
   const canSeeCP = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_CP) : false
+  const canEditDate = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_EDIT_DATE) : false
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -321,6 +446,14 @@ export default function ApprovalsPage() {
                         <p className="text-sm text-gray-700">{tx.notes}</p>
                       </div>
                     )}
+                    {tab === 'approved' && canEditDate && (
+                      <div className="pt-2 border-t border-gray-200">
+                        <button onClick={() => setEditDateTx(tx)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 transition-colors">
+                          <CalendarClock size={15} /> แก้ไขวันทำรายการ
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -329,6 +462,13 @@ export default function ApprovalsPage() {
         </div>
       )}
 
+      {editDateTx && (
+        <EditTxDateModal
+          tx={editDateTx}
+          onClose={() => setEditDateTx(null)}
+          onSaved={() => { setEditDateTx(null); load() }}
+        />
+      )}
     </div>
   )
 }

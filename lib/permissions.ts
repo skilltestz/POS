@@ -9,6 +9,7 @@ export const BACKEND_FEATURES = {
   APPROVALS: 'backend_approvals',
   APPROVALS_CC: 'backend_approvals_cc',
   APPROVALS_CP: 'backend_approvals_cp',
+  APPROVALS_EDIT_DATE: 'backend_approvals_edit_date',
   SKU_SERVICE: 'backend_sku_service',
   SKU_PRODUCT: 'backend_sku_product',
   SKU_AMOUNT: 'backend_sku_amount',
@@ -50,6 +51,7 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
   backend_approvals: 'รออนุมัติรายการขาย',
   backend_approvals_cc: 'เห็น Contract CC',
   backend_approvals_cp: 'เห็น Contract CP',
+  backend_approvals_edit_date: 'แก้ไขวันทำรายการ',
   backend_sku_service: 'SKU — Service Type',
   backend_sku_product: 'SKU — Product Type',
   backend_sku_amount: 'SKU — Amount Type',
@@ -72,7 +74,7 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
 
 // sub-features rendered indented under their parent (supports 3 levels deep)
 export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
-  backend_approvals: ['backend_approvals_cc', 'backend_approvals_cp'],
+  backend_approvals: ['backend_approvals_cc', 'backend_approvals_cp', 'backend_approvals_edit_date'],
   backend_dashboard: ['backend_dashboard_hn', 'backend_dashboard_opd', 'backend_dashboard_revenue_branch', 'backend_dashboard_revenue_seller'],
   backend_reports: ['backend_report_backoffice', 'backend_report_special'],
   backend_report_special: ['backend_report_special_customers'],
@@ -88,6 +90,7 @@ export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
   backend_dashboard_revenue_seller: 'backend_dashboard',
   backend_approvals_cc: 'backend_approvals',
   backend_approvals_cp: 'backend_approvals',
+  backend_approvals_edit_date: 'backend_approvals',
   backend_report_backoffice: 'backend_reports',
   backend_report_special: 'backend_reports',
   backend_report_special_customers: 'backend_report_special',
