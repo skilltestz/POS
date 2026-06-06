@@ -242,7 +242,7 @@ export default function BackendDashboard() {
           type StaffRow = { staff_name: string; share_pct: number; transaction_item_id: string; agency_id: string | null }
           const { data: staffData } = await sb.from('transaction_item_staff')
             .select('staff_name, share_pct, transaction_item_id, agency_id')
-            .eq('role', 'sales')
+            .in('role', ['sales', 'agency'])
             .in('transaction_item_id', itemIds)
 
           const staffByItem = new Map<string, StaffRow[]>()

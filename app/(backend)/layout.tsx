@@ -34,6 +34,7 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
       items: [
         { label: 'ยอดขายแยกตามสาขา', href: '/backend/reports/backoffice/branch-sale' },
         { label: 'ผลงานพนักงานขาย', href: '/backend/reports/backoffice/sale-counselor' },
+        { label: 'ผลงาน Agent', href: '/backend/reports/backoffice/agent' },
         { label: 'ค่ามือแพทย์ (Consult)', href: '/backend/reports/backoffice/doctor-consult' },
         { label: 'ค่ามือแพทย์ (DF)', href: '/backend/reports/backoffice/doctor-df' },
         { label: 'ค่ามือผู้ช่วยแพทย์ (Therapist)', href: '/backend/reports/backoffice/therapist-task' },
@@ -248,6 +249,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
   const [profile, setProfile] = useState<{ full_name: string; username: string } | null>(null)
   const [perms, setPerms] = useState<Set<AnyFeature> | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [pendingCount, setPendingCount] = useState(0)
   const router = useRouter()
   const pathname = usePathname()
 
@@ -298,6 +300,20 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
     router.push('/login')
   }
 
+  useEffect(() => {
+    if (!perms || !can(perms, BACKEND_FEATURES.APPROVALS)) return
+    const fetchCount = async () => {
+      const res = await fetch('/api/approvals/pending-count')
+      if (res.ok) {
+        const d = await res.json()
+        setPendingCount(d.count ?? 0)
+      }
+    }
+    fetchCount()
+    const interval = setInterval(fetchCount, 60_000)
+    return () => clearInterval(interval)
+  }, [perms])
+
   const reportSections = perms ? buildReportNav(perms) : []
   const sections = perms ? buildProductNav(perms) : []
 
@@ -329,6 +345,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
       <nav className="flex-1 overflow-y-auto p-3 space-y-1">
         {staticLinks.map(({ href, label, icon: Icon }) => {
           const active = pathname === href
+          const isApprovals = href === '/backend/approvals'
           return (
             <Link
               key={href}
@@ -339,7 +356,12 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
               }`}
             >
               <Icon size={16} />
-              {label}
+              <span className="flex-1">{label}</span>
+              {isApprovals && pendingCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-xs font-bold">
+                  {pendingCount > 99 ? '99+' : pendingCount}
+                </span>
+              )}
             </Link>
           )
         })}

@@ -126,7 +126,7 @@ export default function SaleCounselorReportPage() {
             category_name: item.category_name ?? null,
             group_name: item.group_name ?? null,
             type_name: item.type_name ?? null,
-            bundle_code: item.bundle_code ?? item.skus?.internal_id ?? null,
+            bundle_code: item.bundle_code ?? null,
             service_id: item.service_id ?? null,
             service_name: item.display_name ?? item.sku_name ?? null,
             value,

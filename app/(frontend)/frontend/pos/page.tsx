@@ -399,7 +399,7 @@ export default function PosPage() {
       member_id: selectedMember.id, branch_id: selectedBranch.id,
       created_by: userId, created_by_username: username,
       seller_id: txSellerId ?? userId, seller_name: txSellerName || username,
-      subtotal, discount, total,
+      subtotal, discount: -discount, total,
       payment_method: payMethod,
       notes: notes.trim() || null, status: 'pending_approval',
     }).select().single()
@@ -427,14 +427,14 @@ export default function PosPage() {
       .reduce((s, l) => s + l.amount, 0)
     const cashRatio = (allComplimentary || total <= 0) ? 0 : round6(cashChannelTotal / total)
 
-    // Discount distribution: weighted by line subtotal across cart items
+    // Discount distribution: weighted by line subtotal. Stored as negative (Task 1 sign convention).
     const lineSubtotals = cart.map(i => i.unitPrice * i.qty)
-    const discountAmts = lineSubtotals.map(ls => subtotal > 0 ? r4(discount * ls / subtotal) : 0)
+    const discountAmts = lineSubtotals.map(ls => subtotal > 0 ? -r4(discount * ls / subtotal) : 0)
     if (cart.length > 0 && discount > 0) {
       const sumExceptLast = discountAmts.slice(0, -1).reduce((a, b) => a + b, 0)
-      discountAmts[discountAmts.length - 1] = r4(discount - sumExceptLast)
+      discountAmts[discountAmts.length - 1] = r4(-discount - sumExceptLast)
     }
-    const netAmts = lineSubtotals.map((ls, idx) => r4(ls - discountAmts[idx]))
+    const netAmts = lineSubtotals.map((ls, idx) => r4(ls + discountAmts[idx]))
 
     // Build flat item list: non-bundle = 1 row each; bundle = 1 row per bundle_item
     interface FlatRow {
@@ -473,16 +473,33 @@ export default function PosPage() {
           flatRows.push({ cartSkuId: item.sku.id, skuId: item.sku.id, serviceId: item.sku.service_id, skuName: item.sku.name, displayName: item.sku.display_name ?? null, unit: item.sku.unit ?? null, skuKind: 'bundle', unitPrice: item.unitPrice, qty: item.qty, lineSubtotal: lineSubtotals[idx], itemDiscount, netAmount: itemNet, paymentCash: pc, paymentDeposit: r4(itemNet - pc), bundleId: item.sku.id, bundleCode: item.sku.service_id, categoryName: null, groupName: null, typeName: null, staff: item.staff })
           return
         }
-        // Distribute bundle net proportionally by line subtotal weight (face_value × qty × cart_qty).
-        // Using face_value alone ignores qty, causing discount to shift between items when qtys differ.
-        const totalBiLineSub = bItems.reduce((s, bi) => s + bi.face_value * bi.qty * item.qty, 0) || 1
+        // Distribute proportionally by face_value × qty weight (LRM on net, Task 1 sign).
+        // Open Price: subtotal = face_value × qty; discount captures selling-price delta.
+        // Fixed Price: subtotal = selling-price allocation (LRM on lineSubtotal too).
+        const totalFaceWeight = bItems.reduce((s, bi) => s + bi.face_value * bi.qty * item.qty, 0) || 1
+        const isOpenPrice = item.sku.price_type === 'open'
+        const bundleLineSub = lineSubtotals[idx]
+        let usedLineSub = 0
         let usedNet = 0
         bItems.forEach((bi, biIdx) => {
           const isLast = biIdx === bItems.length - 1
-          const biLineSub = r4(bi.face_value * bi.qty * item.qty)
-          const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * biLineSub / totalBiLineSub)
-          if (!isLast) { usedNet = r4(usedNet + biNet) }
-          const biDiscount = r4(biLineSub - biNet)
+          const faceWeight = bi.face_value * bi.qty * item.qty
+          const biqty = bi.qty * item.qty
+          const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * faceWeight / totalFaceWeight)
+          if (!isLast) usedNet = r4(usedNet + biNet)
+          let biLineSub: number
+          let unitPriceForRow: number
+          if (isOpenPrice) {
+            biLineSub = r4(bi.face_value * biqty)
+            unitPriceForRow = bi.face_value
+          } else {
+            biLineSub = isLast
+              ? r4(bundleLineSub - usedLineSub)
+              : r4(bundleLineSub * faceWeight / totalFaceWeight)
+            if (!isLast) usedLineSub = r4(usedLineSub + biLineSub)
+            unitPriceForRow = biqty > 0 ? r4(biLineSub / biqty) : bi.face_value
+          }
+          const biDiscount = r4(biNet - biLineSub)
           const pc = allComplimentary ? 0 : r4(cashRatio * biNet)
           flatRows.push({
             cartSkuId: item.sku.id,
@@ -492,8 +509,8 @@ export default function PosPage() {
             displayName: bi.skus?.display_name ?? null,
             unit: bi.skus?.unit ?? null,
             skuKind: bi.skus?.sku_kind ?? 'service',
-            unitPrice: r4(bi.face_value),
-            qty: bi.qty * item.qty,
+            unitPrice: unitPriceForRow,
+            qty: biqty,
             lineSubtotal: biLineSub,
             itemDiscount: biDiscount,
             netAmount: biNet,
@@ -560,12 +577,17 @@ export default function PosPage() {
     ).select('id')
     if (itemErr) { handleDbError(itemErr, 'บันทึก Items'); setError(itemErr.message); setSaving(false); return }
 
-    // Item staff — amount_thb = net_amount × share_pct; last per (item,role) absorbs rounding
+    // Item staff — fallback to creator (username) as 100% seller when no sales staff assigned
     const staffRows: { transaction_item_id: string; role: string; staff_id: string | null; agency_id: string | null; staff_name: string; share_pct: number; amount_thb: number }[] = []
     flatRows.forEach((fr, idx) => {
       const itemId = insertedItems?.[idx]?.id
       if (!itemId) return
       const eligible = fr.staff.filter(s => s.staffId || s.staffName || s.agencyId)
+      const hasSales = eligible.some(s => s.role === 'sales')
+      const salesExplicitlySet = fr.cartSkuId in salesAssignment
+      if (!hasSales && !salesExplicitlySet && username) {
+        eligible.push({ staffId: userId, staffName: username, role: 'sales', sharePct: 100, amount: fr.netAmount, agencyId: null })
+      }
       const byRole = new Map<string, typeof eligible>()
       eligible.forEach(s => { const a = byRole.get(s.role) ?? []; a.push(s); byRole.set(s.role, a) })
       byRole.forEach(group => {
@@ -613,7 +635,6 @@ export default function PosPage() {
       staff_id: c.staffId,
       staff_name: c.staffName,
       share_pct: c.sharePct,
-      amount_thb: c.amount,
     }))
     if (consultRows.length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

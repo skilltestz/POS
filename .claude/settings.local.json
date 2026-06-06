@@ -50,7 +50,18 @@
       "Bash(git merge *)",
       "Bash(git fetch *)",
       "Bash(git branch *)",
-      "Bash(echo \"EXIT:$?\")"
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(curl -s https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transaction_items?id=eq.CCHQ20260600001 -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transaction_items?transaction_no=eq.CCHQ20260600001&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transaction_items?transaction_id=eq.CCHQ20260600001&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transaction_items?limit=1&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transaction_items?limit=1 -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transactions?limit=1&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/sales?limit=1&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/sales?receipt_no=ilike.*CCHQ20260600001*&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/members?member_code=ilike.*CCHQ*&limit=5&select=id,member_code' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s https://zyvcxjtdzunswefdzfvh.supabase.co/openapi.json -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transactions?transaction_no=eq.CCHQ20260600001&select=*' -H 'apikey: __CMDSUB_OUTPUT__')"
     ]
   }
 }

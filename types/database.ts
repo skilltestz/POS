@@ -2639,7 +2639,6 @@ export type Database = {
       }
       transaction_consult: {
         Row: {
-          amount_thb: number | null
           consult_fee: number | null
           created_at: string | null
           id: string
@@ -2650,7 +2649,6 @@ export type Database = {
           transaction_id: string
         }
         Insert: {
-          amount_thb?: number | null
           consult_fee?: number | null
           created_at?: string | null
           id?: string
@@ -2661,7 +2659,6 @@ export type Database = {
           transaction_id: string
         }
         Update: {
-          amount_thb?: number | null
           consult_fee?: number | null
           created_at?: string | null
           id?: string

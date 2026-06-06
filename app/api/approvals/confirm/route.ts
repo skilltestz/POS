@@ -9,17 +9,34 @@ function createAdminClient() {
   return createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
 }
 
-async function requireApprover() {
+interface ApproverInfo {
+  user: { id: string }
+  defaultBranchId: string | null
+  isSuperAdmin: boolean
+}
+
+async function requireApprover(): Promise<ApproverInfo | null> {
   const supabase = await createServerClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
-  const { data } = await supabase.from('user_permissions').select('feature, granted').eq('user_id', user.id)
-  const rows = data ?? []
-  if (rows.length === 0) return user // super admin
+
+  const [{ data: permRows }, { data: userRow }] = await Promise.all([
+    supabase.from('user_permissions').select('feature, granted').eq('user_id', user.id),
+    supabase.from('users').select('default_branch_id').eq('id', user.id).single(),
+  ])
+
+  const rows = permRows ?? []
+  const defaultBranchId = userRow?.default_branch_id ?? null
+
+  if (rows.length === 0) {
+    return { user, defaultBranchId, isSuperAdmin: true }
+  }
+
   const ok = rows.some(r =>
     (r.feature === 'backend_approvals_cc' || r.feature === 'backend_approvals_cp') && r.granted === true
   )
-  return ok ? user : null
+  if (!ok) return null
+  return { user, defaultBranchId, isSuperAdmin: false }
 }
 
 async function generateNo(
@@ -45,8 +62,9 @@ async function generateNo(
 }
 
 export async function POST(request: NextRequest) {
-  const caller = await requireApprover()
-  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const approver = await requireApprover()
+  if (!approver) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const caller = approver.user
 
   const { transaction_id } = await request.json()
   if (!transaction_id) return NextResponse.json({ error: 'transaction_id required' }, { status: 400 })
@@ -58,7 +76,7 @@ export async function POST(request: NextRequest) {
   const { data: tx, error: txErr } = await supabase
     .from('transactions')
     .select(`
-      id, member_id, status, discount, total,
+      id, member_id, status, discount, total, branch_id,
       branches(code),
       transaction_items(id, sku_id, sku_kind, qty, unit_price, item_discount, net_amount, subtotal)
     `)
@@ -70,12 +88,22 @@ export async function POST(request: NextRequest) {
 
   type TxItem = { id: string; sku_id: string; sku_kind: string; qty: number; unit_price: number; item_discount: number; net_amount: number; subtotal: number }
   type TxData = {
-    id: string; member_id: string; status: string; discount: number; total: number;
+    id: string; member_id: string; status: string; discount: number; total: number; branch_id: string;
     branches: { code: string } | null;
     transaction_items: TxItem[];
   }
   const txData = tx as unknown as TxData
   const branchCode = txData.branches?.code ?? 'XX'
+
+  // Branch isolation: non-super-admin can only approve transactions from their own branch
+  if (!approver.isSuperAdmin) {
+    if (!approver.defaultBranchId) {
+      return NextResponse.json({ error: 'ผู้ใช้ไม่ได้กำหนดสาขา' }, { status: 403 })
+    }
+    if (txData.branch_id !== approver.defaultBranchId) {
+      return NextResponse.json({ error: 'ไม่มีสิทธิ์อนุมัติรายการของสาขานี้' }, { status: 403 })
+    }
+  }
 
   const allItems = txData.transaction_items ?? []
   // unit_value = net_amount / qty — net_amount already reflects discount allocation per item.

@@ -179,13 +179,27 @@ export default function ApprovalsPage() {
   const [userPerms, setUserPerms] = useState<Set<AnyFeature> | null>(null)
   const [contractFilter, setContractFilter] = useState<'cc' | 'cp' | 'both'>('both')
   const [editDateTx, setEditDateTx] = useState<Transaction | null>(null)
+  // undefined = not loaded yet, null = no branch assigned, string = branch id
+  const [userBranchId, setUserBranchId] = useState<string | null | undefined>(undefined)
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false)
+
   useEffect(() => {
     const loadPerms = async () => {
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return
-      const perms = await loadUserPermissions(supabase, user.id)
+
+      const [perms, { data: userRow }, { count: permCount }] = await Promise.all([
+        loadUserPermissions(supabase, user.id),
+        supabase.from('users').select('default_branch_id').eq('id', user.id).single(),
+        supabase.from('user_permissions').select('*', { count: 'exact', head: true }).eq('user_id', user.id),
+      ])
+
+      const superAdmin = (permCount ?? 0) === 0
+      setIsSuperAdmin(superAdmin)
+      setUserBranchId(userRow?.default_branch_id ?? null)
       setUserPerms(perms)
+
       const hasCC = can(perms, BACKEND_FEATURES.APPROVALS_CC)
       const hasCP = can(perms, BACKEND_FEATURES.APPROVALS_CP)
       if (hasCC && hasCP) setContractFilter('both')
@@ -200,6 +214,9 @@ export default function ApprovalsPage() {
   const canEditDate = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_EDIT_DATE) : false
 
   const load = useCallback(async () => {
+    // Wait for perms + branch to be loaded before querying
+    if (userBranchId === undefined) return
+
     setLoading(true)
     const supabase = createClient()
     const statusMap: Record<TabFilter, string[]> = {
@@ -222,6 +239,11 @@ export default function ApprovalsPage() {
       .order('created_at', { ascending: false })
       .limit(200)
 
+    // Branch isolation: non-super-admin sees only their own branch
+    if (!isSuperAdmin && userBranchId) {
+      query = query.eq('branch_id', userBranchId)
+    }
+
     if (tab === 'approved') {
       query = query
         .gte('approved_at', `${dateFrom}T00:00:00+07:00`)
@@ -240,7 +262,7 @@ export default function ApprovalsPage() {
     setLoadError('')
     setTxns((data as Transaction[]) ?? [])
     setLoading(false)
-  }, [tab, dateFrom, dateTo, contractFilter])
+  }, [tab, dateFrom, dateTo, contractFilter, userBranchId, isSuperAdmin])
 
   useEffect(() => { load() }, [load])
 
@@ -382,7 +404,7 @@ export default function ApprovalsPage() {
 
                   <div className="text-right flex-shrink-0">
                     <p className="text-lg font-bold text-gray-900">฿{fmt(tx.total)}</p>
-                    {tx.discount > 0 && <p className="text-xs text-red-500">ส่วนลด ฿{fmt(tx.discount)}</p>}
+                    {tx.discount < 0 && <p className="text-xs text-red-500">ส่วนลด ฿{fmt(-tx.discount)}</p>}
                   </div>
 
                   {tab === 'pending' && (
