@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import { useBranch } from '@/lib/branch-context'
-import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen } from 'lucide-react'
+import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen, Pencil } from 'lucide-react'
 import type { Tables } from '@/types/database'
 import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap, BundleRaw, ConsultItem, DoctorGroupRate, DoctorGroupDefault } from './pos-types'
 import { bundleToSkuRow } from './pos-types'
@@ -18,8 +18,15 @@ type Cat = Tables<'sku_categories'>
 type Grp = Tables<'sku_groups'>
 type Typ = Tables<'sku_types'>
 type KindFilter = 'service' | 'product' | 'deposit' | 'bundle'
+interface BundleCat { id: string; name: string }
+interface BundleGrp { id: string; name: string; category_id: string | null }
+interface BundleTyp { id: string; name: string; group_id: string | null }
 
-interface PriceModal { sku: SkuRow; price: string; qty: string }
+interface PriceModal { sku: SkuRow; price: string; qty: string; priceEditable: boolean; editingSkuId: string | null }
+
+// Discount caps: 100% discount = Complimentary, so a baht discount must stay
+// strictly below subtotal, and a percent discount below 100%.
+const MAX_DISCOUNT_PCT = 99.9999
 
 const KIND_TABS: { key: KindFilter; label: string }[] = [
   { key: 'service', label: 'บริการ' },
@@ -68,12 +75,18 @@ export default function PosPage() {
   const [types, setTypes] = useState<Typ[]>([])
   const [filteredGroups, setFilteredGroups] = useState<Grp[]>([])
   const [filteredTypes, setFilteredTypes] = useState<Typ[]>([])
+  const [bundleCats, setBundleCats] = useState<BundleCat[]>([])
+  const [bundleGroups, setBundleGroups] = useState<BundleGrp[]>([])
+  const [bundleTypes, setBundleTypes] = useState<BundleTyp[]>([])
+  const [filteredBundleGroups, setFilteredBundleGroups] = useState<BundleGrp[]>([])
+  const [filteredBundleTypes, setFilteredBundleTypes] = useState<BundleTyp[]>([])
   const [kindFilter, setKindFilter] = useState<KindFilter | null>(null)
   const [catFilter, setCatFilter] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
   const [skuSearch, setSkuSearch] = useState('')
   const [priceModal, setPriceModal] = useState<PriceModal | null>(null)
+  const [priceModalError, setPriceModalError] = useState('')
 
   // Reference data
   const [allBranches, setAllBranches] = useState<BranchSnap[]>([])
@@ -82,8 +95,8 @@ export default function PosPage() {
   const [complimentaryTypes, setComplimentaryTypes] = useState<ComplimentaryType[]>([])
   const [doctorGroupRates, setDoctorGroupRates] = useState<DoctorGroupRate[]>([])
   const [doctorGroupDefaults, setDoctorGroupDefaults] = useState<DoctorGroupDefault[]>([])
-  // Map<bundleId → sub-items with category_id> for per-category consult pool calculation
-  const [bundleExpansion, setBundleExpansion] = useState<Map<string, { face_value: number; category_id: string | null }[]>>(new Map())
+  // Map<bundleId → sub-items with skus.price as weight base> for per-category consult pool calculation
+  const [bundleExpansion, setBundleExpansion] = useState<Map<string, { face_value: number; skus_price: number; qty: number; category_id: string | null }[]>>(new Map())
 
   // Transaction state
   const [selectedMember, setSelectedMember] = useState<MemberSnap | null>(null)
@@ -141,8 +154,14 @@ export default function PosPage() {
       sb.from('users').select('id, username, full_name').order('username'),
       sb.from('user_permissions').select('user_id').eq('feature', 'frontend_pos').eq('granted', true),
       sb.from('user_permissions').select('user_id'),
-      sb.from('bundles').select('id, code, name, price, price_type, price_max, category_id').eq('is_active', true).order('code'),
-    ]).then(([{ data: s }, { data: c }, { data: g }, { data: t }, { data: b }, { data: st }, { data: pc }, { data: ct }, { data: ag }, { data: us }, { data: posPerm }, { data: anyPerm }, { data: bdl }]) => {
+      sb.from('bundles').select('id, code, name, price, price_type, price_max, category_id, group_id, type_id').eq('is_active', true).order('code'),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (sb as any).from('bundle_categories').select('id, name').eq('is_active', true).order('name'),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (sb as any).from('bundle_groups').select('id, name, category_id').eq('is_active', true).order('name'),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (sb as any).from('bundle_types').select('id, name, group_id').eq('is_active', true).order('name'),
+    ]).then(([{ data: s }, { data: c }, { data: g }, { data: t }, { data: b }, { data: st }, { data: pc }, { data: ct }, { data: ag }, { data: us }, { data: posPerm }, { data: anyPerm }, { data: bdl }, { data: bc }, { data: bg }, { data: bt }]) => {
       const liveSkus = ((s ?? []) as SkuRow[]).filter(isLive)
       const bundleSkus = ((bdl ?? []) as unknown as BundleRaw[]).map(bundleToSkuRow)
       setSkus([...liveSkus, ...bundleSkus])
@@ -165,6 +184,11 @@ export default function PosPage() {
       const posPermIds = new Set((posPerm ?? []).map((r: { user_id: string }) => r.user_id))
       const anyPermIds = new Set((anyPerm ?? []).map((r: { user_id: string }) => r.user_id))
       setAllUsers(((us ?? []) as UserSnap[]).filter(u => posPermIds.has(u.id) || !anyPermIds.has(u.id)))
+      setBundleCats((bc ?? []) as BundleCat[])
+      const bgList = (bg ?? []) as BundleGrp[]
+      setBundleGroups(bgList); setFilteredBundleGroups(bgList)
+      const btList = (bt ?? []) as BundleTyp[]
+      setBundleTypes(btList); setFilteredBundleTypes(btList)
     })
     // Doctor group rates for consult pool calculation
     Promise.all([
@@ -210,15 +234,15 @@ export default function PosPage() {
       bundles.map(b =>
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (sb as any).from('bundle_items')
-          .select('face_value, skus(category_id)')
+          .select('qty, face_value, skus(category_id, price)')
           .eq('bundle_id', b.sku.id)
-          .then(({ data }: { data: Array<{ face_value: number; skus: { category_id: string | null } | null }> | null }) => ({
+          .then(({ data }: { data: Array<{ qty: number; face_value: number; skus: { category_id: string | null; price: number } | null }> | null }) => ({
             bundleId: b.sku.id,
-            items: (data ?? []).map(r => ({ face_value: r.face_value, category_id: r.skus?.category_id ?? null })),
+            items: (data ?? []).map(r => ({ face_value: r.face_value, skus_price: r.skus?.price ?? 0, qty: r.qty, category_id: r.skus?.category_id ?? null })),
           }))
       )
     ).then(results => {
-      const map = new Map<string, { face_value: number; category_id: string | null }[]>()
+      const map = new Map<string, { face_value: number; skus_price: number; qty: number; category_id: string | null }[]>()
       results.forEach(r => map.set(r.bundleId, r.items))
       setBundleExpansion(map)
     })
@@ -246,20 +270,33 @@ export default function PosPage() {
   // SKU browser filters
   const handleKindFilter = (k: KindFilter) => {
     setKindFilter(k); setCatFilter(''); setGroupFilter(''); setTypeFilter('')
-    const kg = groups.filter(g => g.kind === k)
-    setFilteredGroups(kg); setFilteredTypes(types.filter(t => kg.some(g => g.id === t.group_id)))
+    if (k === 'bundle') {
+      setFilteredBundleGroups(bundleGroups); setFilteredBundleTypes(bundleTypes)
+    } else {
+      const kg = groups.filter(g => g.kind === k)
+      setFilteredGroups(kg); setFilteredTypes(types.filter(t => kg.some(g => g.id === t.group_id)))
+    }
   }
   const handleCatFilter = (id: string) => {
     setCatFilter(id); setGroupFilter(''); setTypeFilter('')
-    const kg = kindFilter ? groups.filter(g => g.kind === kindFilter) : groups
-    const fg = kg.filter(g => !id || g.category_id === id)
-    setFilteredGroups(fg); setFilteredTypes(types.filter(t => fg.some(g => g.id === t.group_id)))
+    if (kindFilter === 'bundle') {
+      const fg = bundleGroups.filter(g => !id || g.category_id === id)
+      setFilteredBundleGroups(fg); setFilteredBundleTypes(bundleTypes.filter(t => fg.some(g => g.id === t.group_id)))
+    } else {
+      const kg = kindFilter ? groups.filter(g => g.kind === kindFilter) : groups
+      const fg = kg.filter(g => !id || g.category_id === id)
+      setFilteredGroups(fg); setFilteredTypes(types.filter(t => fg.some(g => g.id === t.group_id)))
+    }
   }
   const handleGroupFilter = (id: string) => {
     setGroupFilter(id); setTypeFilter('')
-    setFilteredTypes(id ? types.filter(t => t.group_id === id) : types.filter(t => filteredGroups.some(g => g.id === t.group_id)))
+    if (kindFilter === 'bundle') {
+      setFilteredBundleTypes(id ? bundleTypes.filter(t => t.group_id === id) : bundleTypes.filter(t => filteredBundleGroups.some(g => g.id === t.group_id)))
+    } else {
+      setFilteredTypes(id ? types.filter(t => t.group_id === id) : types.filter(t => filteredGroups.some(g => g.id === t.group_id)))
+    }
   }
-  const activeCats = kindFilter ? cats.filter(c => c.kind === kindFilter) : cats
+  const activeCats: Array<{ id: string; name: string }> = kindFilter === 'bundle' ? bundleCats : (kindFilter ? cats.filter(c => c.kind === kindFilter) : cats)
   const visibleSkus = skus.filter(s => {
     if (!kindFilter || s.sku_kind !== kindFilter) return false
     if (catFilter && s.category_id !== catFilter) return false
@@ -321,24 +358,84 @@ export default function PosPage() {
     setShowSalesAgencyModal(false)
   }, [])
 
+  // Open the qty/price modal for a fresh SKU. Open-price → price + qty fields;
+  // fixed (product/service/deposit) → qty only. Bundles use their own detail modal.
   const handleSkuClick = (sku: SkuRow) => {
     if (sku.sku_kind === 'bundle') { setBundleDetailSku(sku); return }
-    if (sku.price_type === 'open') setPriceModal({ sku, price: String(sku.price), qty: '1' })
-    else addToCart(sku)
+    setPriceModalError('')
+    setPriceModal({ sku, price: String(sku.price), qty: '1', priceEditable: sku.price_type === 'open', editingSkuId: null })
+  }
+  // Re-open the modal to edit an existing cart line (qty always, price when open).
+  const openEditModal = (item: CartItem) => {
+    setPriceModalError('')
+    setPriceModal({ sku: item.sku, price: String(item.unitPrice), qty: String(item.qty), priceEditable: item.sku.price_type === 'open', editingSkuId: item.sku.id })
   }
   const handlePriceModalConfirm = () => {
     if (!priceModal) return
-    addToCart(priceModal.sku, parseInt(priceModal.qty) || 1, parseFloat(priceModal.price) || 0)
+    const { sku, priceEditable, editingSkuId } = priceModal
+    const qty = Math.max(1, parseInt(priceModal.qty) || 1)
+    let price = sku.price
+    if (priceEditable) {
+      price = parseFloat(priceModal.price) || 0
+      const min = sku.price
+      const max = sku.price_max ?? Infinity
+      if (price < min || price > max) {
+        setPriceModalError(`ราคาต้องอยู่ในช่วง ฿${fmt(min)} – ฿${fmt(max)}`)
+        return
+      }
+    }
+    if (editingSkuId) {
+      updateQty(editingSkuId, qty)
+      if (priceEditable) updatePrice(editingSkuId, price)
+    } else {
+      addToCart(sku, qty, price)
+    }
     setPriceModal(null)
+    setPriceModalError('')
   }
 
-  // Discount calculation
+  // Discount calculation — capped so it can never reach or exceed the subtotal.
   const subtotal = cart.reduce((sum, i) => sum + i.unitPrice * i.qty, 0)
+  const maxBahtDiscount = subtotal > 0 ? Math.max(0, subtotal - 0.01) : 0
+  const rawDiscount = Math.max(0, parseFloat(discountInput) || 0)
   const discount = discountMode === 'amount'
-    ? parseFloat(discountInput) || 0
-    : subtotal * (parseFloat(discountInput) || 0) / 100
+    ? Math.min(rawDiscount, maxBahtDiscount)
+    : subtotal * Math.min(rawDiscount, MAX_DISCOUNT_PCT) / 100
   const discountPct = subtotal > 0 ? (discount / subtotal * 100) : 0
   const total = Math.max(0, subtotal - discount)
+
+  // Clamp discount input on change: % ≤ 99.9999, baht < subtotal (max subtotal − 0.01).
+  const handleDiscountInput = (val: string) => {
+    if (val === '') { setDiscountInput(''); return }
+    const n = parseFloat(val)
+    if (isNaN(n)) return
+    if (n < 0) { setDiscountInput('0'); return }
+    const ceil = discountMode === 'pct' ? MAX_DISCOUNT_PCT : maxBahtDiscount
+    setDiscountInput(n > ceil ? String(ceil) : val)
+  }
+  // Toggle ฿ ⇄ % and auto-convert the current value (e.g. ฿5,000 of ฿10,000 → 50%).
+  const toggleDiscountMode = () => {
+    const cur = parseFloat(discountInput) || 0
+    if (discountMode === 'amount') {
+      const pct = subtotal > 0 ? Math.min(MAX_DISCOUNT_PCT, cur / subtotal * 100) : 0
+      setDiscountInput(cur ? String(Math.round(pct * 10000) / 10000) : '')
+      setDiscountMode('pct')
+    } else {
+      const amt = Math.min(maxBahtDiscount, subtotal * Math.min(cur, MAX_DISCOUNT_PCT) / 100)
+      setDiscountInput(cur ? String(Math.round(amt * 100) / 100) : '')
+      setDiscountMode('amount')
+    }
+  }
+
+  // Sales / Agency counts for the cart button — sellers (blue) and agencies (orange).
+  const sellerSet = new Set<string>()
+  const agencySet = new Set<string>()
+  cart.forEach(i => i.staff.forEach(s => {
+    if (s.role === 'sales') sellerSet.add(s.staffId ?? s.staffName)
+    else if (s.role === 'agency') agencySet.add(s.agencyId ?? s.staffName)
+  }))
+  const salesCount = sellerSet.size > 0 ? sellerSet.size : (cart.length > 0 && txSellerId ? 1 : 0)
+  const agencyCount = agencySet.size
 
   // Per-item { categoryId, netAmount } for ConsultModal pool calculation.
   // Bundle items are expanded to sub-items using bundleExpansion (fetched async).
@@ -354,9 +451,9 @@ export default function PosPage() {
         if (subItems.length === 0) {
           result.push({ categoryId: item.sku.category_id, netAmount: itemNet })
         } else {
-          const faceTotal = subItems.reduce((s, bi) => s + bi.face_value, 0) || 1
+          const priceTotal = subItems.reduce((s, bi) => s + bi.skus_price * bi.qty, 0) || 1
           subItems.forEach(bi => {
-            result.push({ categoryId: bi.category_id, netAmount: r4(itemNet * bi.face_value / faceTotal) })
+            result.push({ categoryId: bi.category_id, netAmount: r4(itemNet * bi.skus_price * bi.qty / priceTotal) })
           })
         }
       } else {
@@ -409,14 +506,14 @@ export default function PosPage() {
     const round6 = (n: number) => Math.round(n * 1e6) / 1e6
 
     // Fetch bundle items for all bundle cart items (needed to breakout into individual rows)
-    type BundleSku = { service_id: string; name: string; display_name: string | null; unit: string | null; sku_kind: string; sku_categories: { name: string } | null; sku_groups: { name: string } | null; sku_types: { name: string } | null }
+    type BundleSku = { service_id: string; name: string; display_name: string | null; unit: string | null; sku_kind: string; price: number; sku_categories: { name: string } | null; sku_groups: { name: string } | null; sku_types: { name: string } | null }
     type BundleFetchRow = { sku_id: string; qty: number; face_value: number; skus: BundleSku | null }
     const bundleItemsMap = new Map<string, BundleFetchRow[]>()
     for (const ci of cart.filter(i => i.sku.sku_kind === 'bundle')) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data: bItems } = await (sb as any)
         .from('bundle_items')
-        .select('sku_id, qty, face_value, skus(service_id, name, display_name, unit, sku_kind, sku_categories(name), sku_groups(name), sku_types(name))')
+        .select('sku_id, qty, face_value, skus(service_id, name, display_name, unit, sku_kind, price, sku_categories(name), sku_groups(name), sku_types(name))')
         .eq('bundle_id', ci.sku.id)
       bundleItemsMap.set(ci.sku.id, (bItems ?? []) as BundleFetchRow[])
     }
@@ -473,25 +570,32 @@ export default function PosPage() {
           flatRows.push({ cartSkuId: item.sku.id, skuId: item.sku.id, serviceId: item.sku.service_id, skuName: item.sku.name, displayName: item.sku.display_name ?? null, unit: item.sku.unit ?? null, skuKind: 'bundle', unitPrice: item.unitPrice, qty: item.qty, lineSubtotal: lineSubtotals[idx], itemDiscount, netAmount: itemNet, paymentCash: pc, paymentDeposit: r4(itemNet - pc), bundleId: item.sku.id, bundleCode: item.sku.service_id, categoryName: null, groupName: null, typeName: null, staff: item.staff })
           return
         }
-        // Distribute proportionally by face_value × qty weight (LRM on net, Task 1 sign).
-        // Open Price: subtotal = face_value × qty; discount captures selling-price delta.
-        // Fixed Price: subtotal = selling-price allocation (LRM on lineSubtotal too).
-        const totalFaceWeight = bItems.reduce((s, bi) => s + bi.face_value * bi.qty * item.qty, 0) || 1
+        // Distribute proportionally by weight. Fix: weight = face_value (pre-computed).
+        // Open: weight = skus.price (face_value=0 in DB, computed at POS time).
+        // Same formula for both; diff (markup/discount) distributes proportionally.
         const isOpenPrice = item.sku.price_type === 'open'
+        const totalOrig = isOpenPrice ? (bItems.reduce((s, bi) => s + (bi.skus?.price ?? 0) * bi.qty, 0) || 1) : 0
+        const totalFaceWeight = bItems.reduce((s, bi) => {
+          const w = isOpenPrice ? (bi.skus?.price ?? 0) : bi.face_value
+          return s + w * bi.qty * item.qty
+        }, 0) || 1
         const bundleLineSub = lineSubtotals[idx]
         let usedLineSub = 0
         let usedNet = 0
         bItems.forEach((bi, biIdx) => {
           const isLast = biIdx === bItems.length - 1
-          const faceWeight = bi.face_value * bi.qty * item.qty
+          const skuPrice = bi.skus?.price ?? 0
+          const faceWeight = (isOpenPrice ? skuPrice : bi.face_value) * bi.qty * item.qty
           const biqty = bi.qty * item.qty
           const biNet = isLast ? r4(itemNet - usedNet) : r4(itemNet * faceWeight / totalFaceWeight)
           if (!isLast) usedNet = r4(usedNet + biNet)
           let biLineSub: number
           let unitPriceForRow: number
           if (isOpenPrice) {
-            biLineSub = r4(bi.face_value * biqty)
-            unitPriceForRow = bi.face_value
+            const allocatedUnit = r4(skuPrice * item.unitPrice / totalOrig)
+            unitPriceForRow = allocatedUnit
+            biLineSub = isLast ? r4(bundleLineSub - usedLineSub) : r4(allocatedUnit * biqty)
+            if (!isLast) usedLineSub = r4(usedLineSub + biLineSub)
           } else {
             biLineSub = isLast
               ? r4(bundleLineSub - usedLineSub)
@@ -724,23 +828,32 @@ export default function PosPage() {
             <div>
               <p className="text-[10px] font-mono text-indigo-500">{priceModal.sku.service_id}</p>
               <h3 className="text-base font-bold text-gray-900 mt-0.5">{priceModal.sku.name}</h3>
-              <p className="text-xs text-amber-600 mt-1">Open Price: ฿{fmt(priceModal.sku.price)} – ฿{fmt(priceModal.sku.price_max ?? 0)}</p>
+              {priceModal.priceEditable && (
+                <p className="text-xs text-amber-600 mt-1">Open Price: ฿{fmt(priceModal.sku.price)} – ฿{fmt(priceModal.sku.price_max ?? 0)}</p>
+              )}
             </div>
             <div className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">ราคา</label>
-                <div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
-                  <input type="number" min={priceModal.sku.price} max={priceModal.sku.price_max ?? undefined} value={priceModal.price} onChange={e => setPriceModal(p => p ? { ...p, price: e.target.value } : p)} className="w-full rounded-lg border border-gray-300 pl-7 pr-3 py-2 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" autoFocus />
+              {priceModal.priceEditable && (
+                <div>
+                  <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">ราคา/หน่วย</label>
+                  <div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                    <input type="number" min={priceModal.sku.price} max={priceModal.sku.price_max ?? undefined} value={priceModal.price} onChange={e => { setPriceModalError(''); setPriceModal(p => p ? { ...p, price: e.target.value } : p) }} className="w-full rounded-lg border border-gray-300 pl-7 pr-3 py-2 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" autoFocus />
+                  </div>
                 </div>
-              </div>
+              )}
               <div>
                 <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">จำนวน</label>
-                <input type="number" min={1} value={priceModal.qty} onChange={e => setPriceModal(p => p ? { ...p, qty: e.target.value } : p)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-center focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" />
+                <div className="mt-1 flex items-center gap-2">
+                  <button onClick={() => setPriceModal(p => p ? { ...p, qty: String(Math.max(1, (parseInt(p.qty) || 1) - 1)) } : p)} className="w-10 h-10 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 flex-shrink-0"><Minus size={15} /></button>
+                  <input type="number" min={1} value={priceModal.qty} onChange={e => setPriceModal(p => p ? { ...p, qty: e.target.value } : p)} onFocus={e => e.currentTarget.select()} className="flex-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-center font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" autoFocus={!priceModal.priceEditable} />
+                  <button onClick={() => setPriceModal(p => p ? { ...p, qty: String((parseInt(p.qty) || 1) + 1) } : p)} className="w-10 h-10 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 flex-shrink-0"><Plus size={15} /></button>
+                </div>
               </div>
             </div>
+            {priceModalError && <p className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{priceModalError}</p>}
             <div className="flex gap-2 pt-1">
-              <button onClick={() => setPriceModal(null)} className="flex-1 rounded-xl border border-gray-300 py-2.5 text-sm text-gray-600 hover:bg-gray-50">ยกเลิก</button>
-              <button onClick={handlePriceModalConfirm} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">เพิ่มในตะกร้า</button>
+              <button onClick={() => { setPriceModal(null); setPriceModalError('') }} className="flex-1 rounded-xl border border-gray-300 py-2.5 text-sm text-gray-600 hover:bg-gray-50">ยกเลิก</button>
+              <button onClick={handlePriceModalConfirm} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">{priceModal.editingSkuId ? 'บันทึก' : 'เพิ่มในตะกร้า'}</button>
             </div>
           </div>
         </div>
@@ -763,8 +876,8 @@ export default function PosPage() {
               <>
                 <div className="flex gap-2 flex-wrap">
                   <select value={catFilter} onChange={e => handleCatFilter(e.target.value)} className={selectCls}><option value="">ทุก Category</option>{activeCats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-                  <select value={groupFilter} onChange={e => handleGroupFilter(e.target.value)} disabled={!catFilter} className={selectCls}><option value="">ทุก Group</option>{filteredGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
-                  <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} disabled={!groupFilter} className={selectCls}><option value="">ทุก Type</option>{filteredTypes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+                  <select value={groupFilter} onChange={e => handleGroupFilter(e.target.value)} disabled={!catFilter} className={selectCls}><option value="">ทุก Group</option>{(kindFilter === 'bundle' ? filteredBundleGroups : filteredGroups).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                  <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} disabled={!groupFilter} className={selectCls}><option value="">ทุก Type</option>{(kindFilter === 'bundle' ? filteredBundleTypes : filteredTypes).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
                 </div>
                 <div className="relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" /><input value={skuSearch} onChange={e => setSkuSearch(e.target.value)} placeholder="ค้นหา รหัส / ชื่อ..." className={`w-full rounded-lg border border-gray-300 pl-9 pr-4 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} /></div>
               </>
@@ -825,10 +938,16 @@ export default function PosPage() {
             <button onClick={() => setShowSalesAgencyModal(true)} className="flex-1 flex flex-col items-center gap-0.5 rounded-xl border border-gray-200 py-2 hover:border-amber-300 hover:bg-amber-50 transition-colors">
               <UserCheck size={16} className="text-gray-500" />
               <span className="text-[10px] text-gray-500">เซลล์/Agency</span>
-              <span className="text-[9px] text-amber-600 font-medium">
-                {cart.some(i => i.staff.some(s => s.role === 'staff' || s.role === 'agency'))
-                  ? `${cart.reduce((n, i) => n + i.staff.filter(s => s.role === 'staff' || s.role === 'agency').length, 0)} รายการ`
-                  : '—'}
+              <span className="text-[9px] font-medium flex items-center gap-1">
+                {salesCount === 0 && agencyCount === 0 ? (
+                  <span className="text-gray-400">—</span>
+                ) : (
+                  <>
+                    {salesCount > 0 && <span className="text-blue-600">{salesCount} เซลล์</span>}
+                    {salesCount > 0 && agencyCount > 0 && <span className="text-gray-300">·</span>}
+                    {agencyCount > 0 && <span className="text-orange-500">{agencyCount} agency</span>}
+                  </>
+                )}
               </span>
             </button>
             <button onClick={() => setShowConsultModal(true)} className="flex-1 flex flex-col items-center gap-0.5 rounded-xl border border-gray-200 py-2 hover:border-purple-300 hover:bg-purple-50 transition-colors">
@@ -859,15 +978,15 @@ export default function PosPage() {
                       <button onClick={() => removeFromCart(item.sku.id)} className="text-red-400 hover:text-red-600 flex-shrink-0 transition-colors mt-0.5"><X size={14} /></button>
                     </div>
                     {item.sku.price_type === 'open' && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] text-amber-600 font-medium">Open Price</span>
-                        <div className="relative flex-1"><span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-400">฿</span><input type="number" min={item.sku.price} max={item.sku.price_max ?? undefined} value={item.unitPrice} onChange={e => updatePrice(item.sku.id, parseFloat(e.target.value) || 0)} className={`w-full rounded border border-amber-300 bg-amber-50 pl-5 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-amber-400 ${inputCls}`} /></div>
-                      </div>
+                      <button onClick={() => openEditModal(item)} className="flex items-center gap-1 text-[10px] font-medium text-amber-600 hover:text-amber-700">
+                        <span>Open Price · ฿{fmt(item.unitPrice)}/หน่วย</span>
+                        <Pencil size={10} />
+                      </button>
                     )}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <button onClick={() => updateQty(item.sku.id, item.qty - 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
-                        <input type="number" min={1} value={item.qty} onChange={e => updateQty(item.sku.id, parseInt(e.target.value) || 1)} onFocus={e => e.currentTarget.select()} onClick={e => (e.target as HTMLInputElement).select()} className="w-14 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+                        <button onClick={() => openEditModal(item)} title="แก้ไขจำนวน" className="w-14 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 hover:bg-gray-50 hover:border-indigo-300 transition-colors">{item.qty}</button>
                         <button onClick={() => updateQty(item.sku.id, item.qty + 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
                       </div>
                       <p className="text-sm font-bold text-gray-900">฿{fmt(item.unitPrice * item.qty)}</p>
@@ -885,15 +1004,15 @@ export default function PosPage() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-gray-500 flex-shrink-0">ส่วนลด</span>
                 <div className="flex items-center gap-1.5 flex-1 justify-end">
-                  <button onClick={() => setDiscountMode(m => m === 'amount' ? 'pct' : 'amount')} className="text-[10px] border border-gray-300 rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-50">
+                  <button onClick={toggleDiscountMode} className="text-[10px] border border-gray-300 rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-50">
                     {discountMode === 'amount' ? '฿' : '%'}
                   </button>
                   <div className="relative w-24">
-                    <input type="number" min={0} value={discountInput} onChange={e => setDiscountInput(e.target.value)} placeholder="0" className={`w-full rounded border border-gray-300 pl-2 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} />
+                    <input type="number" min={0} value={discountInput} onChange={e => handleDiscountInput(e.target.value)} placeholder="0" className={`w-full rounded border border-gray-300 pl-2 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} />
                   </div>
                 </div>
               </div>
-              {discount > 0 && <p className="text-[10px] text-right text-gray-400">ส่วนลด ฿{fmt(discount)} ({discountPct.toFixed(1)}%)</p>}
+              {discount > 0 && <p className="text-[11px] text-right font-semibold text-red-600">ส่วนลด −฿{fmt(discount)} ({discountPct.toFixed(1)}%)</p>}
               <div className="flex justify-between font-bold text-gray-900 text-base pt-1.5 border-t border-gray-200">
                 <span>ยอดสุทธิ</span>
                 <span className="text-lg text-indigo-700">฿{fmt(total)}</span>
@@ -915,7 +1034,7 @@ export default function PosPage() {
         <BundleDetailModal
           sku={bundleDetailSku}
           onClose={() => setBundleDetailSku(null)}
-          onAdd={(sku) => { addToCart(sku); setBundleDetailSku(null) }}
+          onAdd={(sku, qty, price) => { addToCart(sku, qty, price); setBundleDetailSku(null) }}
         />
       )}
     </>
@@ -925,9 +1044,33 @@ export default function PosPage() {
 // ── Bundle Detail Modal ───────────────────────────────────────────────────────
 type BundleItem = { id: string; qty: number; face_value: number; skus: { name: string; service_id: string; price: number } | null }
 
-function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () => void; onAdd: (sku: SkuRow) => void }) {
+function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () => void; onAdd: (sku: SkuRow, qty: number, price: number) => void }) {
   const [items, setItems] = useState<BundleItem[]>([])
   const [loading, setLoading] = useState(true)
+  const [qty, setQty] = useState('1')
+  const [price, setPrice] = useState(String(sku.price))
+  const [err, setErr] = useState('')
+  const isOpen = sku.price_type === 'open'
+
+  // For open bundles: default price = Σ(skus.price × qty) — real unit value
+  const bundleSum = items.reduce((s, bi) => s + (bi.skus?.price ?? 0) * bi.qty, 0)
+
+  // Set default price to bundleSum once items load (open bundles only)
+  useEffect(() => {
+    if (isOpen && bundleSum > 0) setPrice(String(bundleSum))
+  }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAdd = () => {
+    const q = Math.max(1, parseInt(qty) || 1)
+    let p = sku.price
+    if (isOpen) {
+      p = parseFloat(price) || 0
+      if (p <= 0) { setErr('กรุณากรอกราคา'); return }
+      const max = sku.price_max
+      if (max && max > 0 && p > max) { setErr(`ราคาต้องไม่เกิน ฿${max.toLocaleString('th-TH')}`); return }
+    }
+    onAdd(sku, q, p)
+  }
 
   useEffect(() => {
     const load = async () => {
@@ -945,6 +1088,12 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
   }, [sku.id])
 
   const fmtPrice = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const parsedPrice = parseFloat(price) || 0
+  const getDisplayPrice = (item: BundleItem) => {
+    if (!isOpen) return item.face_value
+    if (bundleSum <= 0 || parsedPrice <= 0) return item.skus?.price ?? 0
+    return (item.skus?.price ?? 0) * parsedPrice / bundleSum
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -954,7 +1103,7 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
             <PackageOpen size={18} className="text-indigo-500" />
             <div>
               <p className="font-semibold text-gray-900 text-sm">{sku.name}</p>
-              <p className="text-xs text-gray-400 font-mono mt-0.5">{sku.service_id} · ฿{fmtPrice(sku.price)}</p>
+              <p className="text-xs text-gray-400 font-mono mt-0.5">{sku.service_id} · {isOpen ? (bundleSum > 0 ? `ยอดรวม ฿${fmtPrice(bundleSum)}` : 'Open Price') : `฿${fmtPrice(sku.price)}`}</p>
             </div>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"><X size={16} /></button>
@@ -981,7 +1130,7 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
                     <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{item.skus?.service_id ?? '—'}</td>
                     <td className="px-4 py-2.5 text-gray-900">{item.skus?.name ?? '—'}</td>
                     <td className="px-4 py-2.5 text-center text-gray-700">{item.qty}</td>
-                    <td className="px-4 py-2.5 text-right text-gray-700 tabular-nums">฿{fmtPrice(item.face_value)}</td>
+                    <td className="px-4 py-2.5 text-right text-gray-700 tabular-nums">฿{fmtPrice(getDisplayPrice(item))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -989,12 +1138,36 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
           )}
         </div>
 
-        <div className="flex justify-end gap-2 px-5 py-4 border-t border-gray-100">
-          <button onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">ยกเลิก</button>
-          <button onClick={() => onAdd(sku)} disabled={items.length === 0}
-            className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
-            เพิ่มในตะกร้า
-          </button>
+        <div className="border-t border-gray-100 px-5 py-4 space-y-3">
+          {isOpen && (
+            <p className="text-xs text-amber-600">Open Price · ยอดรวม ฿{fmtPrice(bundleSum)}{sku.price_max && sku.price_max > 0 ? ` (max ฿${fmtPrice(sku.price_max)})` : ''}</p>
+          )}
+          <div className="flex items-end gap-3">
+            {isOpen && (
+              <div className="flex-1">
+                <label className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">ราคา/หน่วย</label>
+                <div className="relative mt-1"><span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
+                  <input type="number" min={sku.price} max={sku.price_max ?? undefined} value={price} onChange={e => { setErr(''); setPrice(e.target.value) }} className="w-full rounded-lg border border-gray-300 pl-7 pr-2 py-2 text-sm text-right text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                </div>
+              </div>
+            )}
+            <div>
+              <label className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">จำนวน</label>
+              <div className="mt-1 flex items-center gap-1.5">
+                <button onClick={() => setQty(q => String(Math.max(1, (parseInt(q) || 1) - 1)))} className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Minus size={14} /></button>
+                <input type="number" min={1} value={qty} onChange={e => setQty(e.target.value)} onFocus={e => e.currentTarget.select()} className="w-14 rounded-lg border border-gray-300 px-2 py-2 text-sm text-center font-semibold text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                <button onClick={() => setQty(q => String((parseInt(q) || 1) + 1))} className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Plus size={14} /></button>
+              </div>
+            </div>
+          </div>
+          {err && <p className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{err}</p>}
+          <div className="flex justify-end gap-2">
+            <button onClick={onClose} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">ยกเลิก</button>
+            <button onClick={handleAdd} disabled={items.length === 0}
+              className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
+              เพิ่มในตะกร้า
+            </button>
+          </div>
         </div>
       </div>
     </div>

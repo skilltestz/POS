@@ -21,6 +21,8 @@ export interface BundleRaw {
   price_type: 'fix' | 'open'
   price_max: number | null
   category_id: string | null
+  group_id: string | null
+  type_id: string | null
 }
 
 export function bundleToSkuRow(b: BundleRaw): SkuRow {
@@ -37,6 +39,8 @@ export function bundleToSkuRow(b: BundleRaw): SkuRow {
     is_active: true,
     is_visible: true,
     category_id: b.category_id,
+    group_id: b.group_id,
+    type_id: b.type_id,
     sku_categories: { name: 'Bundle', unique_code: '' },
     sku_groups: { name: '', unique_code: '' },
     sku_types: { name: '', unique_code: '' },

@@ -82,18 +82,29 @@ export default function PaymentModal({ total, lines, channels, complimentaryType
 
     const pickedSubType = (ch.sub_types ?? []).find(s => s.id === selSubTypeId)
 
+    const subType = pickedSubType?.name ?? ch.sub_type
     const line: PaymentLine = {
       tempId: Math.random().toString(36).slice(2),
       channelId: ch.id,
       channelName: ch.name,
       channelType: ch.type,
-      subType: pickedSubType?.name ?? ch.sub_type,
+      subType,
       amount,
       isComplimentary: false,
       complimentaryTypeId: null,
       complimentaryTypeName: null,
     }
-    setLocalLines(prev => [...prev, line])
+    // Merge into an existing line of the same channel type + sub type.
+    // Transfer/SCB and Transfer/Kbank stay separate (different sub type).
+    setLocalLines(prev => {
+      const idx = prev.findIndex(l =>
+        !l.isComplimentary &&
+        l.channelType === line.channelType &&
+        (l.subType ?? '') === (line.subType ?? '')
+      )
+      if (idx >= 0) return prev.map((l, i) => i === idx ? { ...l, amount: l.amount + amount } : l)
+      return [...prev, line]
+    })
     setAddAmount('')
   }
 

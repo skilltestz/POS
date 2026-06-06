@@ -78,7 +78,7 @@ export async function POST(request: NextRequest) {
     .select(`
       id, member_id, status, discount, total, branch_id,
       branches(code),
-      transaction_items(id, sku_id, sku_kind, qty, unit_price, item_discount, net_amount, subtotal)
+      transaction_items(id, sku_id, sku_kind, qty, unit_price, item_discount, net_amount, subtotal, bundle_id)
     `)
     .eq('id', transaction_id)
     .eq('status', 'pending_approval')
@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
 
   if (txErr || !tx) return NextResponse.json({ error: 'Transaction not found or not pending' }, { status: 404 })
 
-  type TxItem = { id: string; sku_id: string; sku_kind: string; qty: number; unit_price: number; item_discount: number; net_amount: number; subtotal: number }
+  type TxItem = { id: string; sku_id: string; sku_kind: string; qty: number; unit_price: number; item_discount: number; net_amount: number; subtotal: number; bundle_id: string | null }
   type TxData = {
     id: string; member_id: string; status: string; discount: number; total: number; branch_id: string;
     branches: { code: string } | null;
@@ -122,9 +122,10 @@ export async function POST(request: NextRequest) {
     .select('is_complimentary, channel_type, amount')
     .eq('transaction_id', transaction_id)
 
-  const allComp = (payments ?? []).every(p => p.is_complimentary)
-  const hasWallet = (payments ?? []).some(p => p.channel_type === 'wallet')
-  const receiptPrefix = allComp || hasWallet ? 'PI' : 'RE'
+  // Receipt prefix: RE when paid with any real money channel (cash/transfer/credit),
+  // PI when settled purely by wallet (100% deposit) or complimentary.
+  const hasCashLike = (payments ?? []).some(p => !p.is_complimentary && ['cash', 'transfer', 'credit'].includes(p.channel_type))
+  const receiptPrefix = hasCashLike ? 'RE' : 'PI'
 
   // Guard: re-verify wallet balance before confirming
   const totalWalletPay = (payments ?? []).filter(p => p.channel_type === 'wallet').reduce((s, p) => s + (p.amount ?? 0), 0)
@@ -175,7 +176,7 @@ export async function POST(request: NextRequest) {
         member_id: txData.member_id,
         transaction_id,
         sku_id: item.sku_id,
-        bundle_id: null,
+        bundle_id: item.bundle_id ?? null,
         qty_total: item.qty,
         qty_used: 0,
         qty_locked: 0,
