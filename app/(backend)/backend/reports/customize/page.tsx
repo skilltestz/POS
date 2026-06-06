@@ -1,317 +1,480 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { Wrench, Check, Copy, Database, Lightbulb } from 'lucide-react'
-import { SOURCE_PAGES, type SourcePage, type FieldDef } from './_config'
-import { V2Builder } from './_v2_builder'
-import { V3Live } from './_v3_live'
+import { useState, useRef } from 'react'
+import type { ReactNode } from 'react'
+import { createClient } from '@/lib/supabase-browser'
+import { useBranch } from '@/lib/branch-context'
+import { useAlert } from '@/lib/alert-context'
+import * as XLSX from 'xlsx'
+import { GripVertical, X, Plus, Save, Play, Download } from 'lucide-react'
+import {
+  currentMonthRange, fmt, fmtDate, toISO,
+  cashRatio, itemPerformanceValue, type PaymentForRatio,
+} from '../_components/report-utils'
 
-type Scope = 'General' | 'Backoffice'
-type Granularity = 'tx' | 'item'
-type Mode = 'v1' | 'v2' | 'v3'
-
-function slugify(s: string): string {
-  return s.trim().toLowerCase().replace(/[^a-z0-9ก-๙]+/g, '-').replace(/^-+|-+$/g, '') || 'report'
+// ─── Row type ─────────────────────────────────────────────────────────────────
+interface V4Row {
+  key: string
+  item_id: string
+  created_at: string | null
+  transaction_no: string
+  receipt_no: string | null
+  member_code: string | null
+  category_name: string | null
+  group_name: string | null
+  type_name: string | null
+  bundle_code: string | null
+  sku_id: string | null
+  service_id: string | null
+  service_name: string | null
+  discount: number
+  subtotal: number
+  net_amount: number
+  payment_cash: number
+  payment_deposit: number
+  payment_channel: string
+  payment_sub_type: string
+  role: string
+  staff_name: string
+  share_pct: number
+  cash_ratio: number
+  perf_value: number
 }
 
-function buildPrompt(opts: {
-  source: SourcePage
-  reportName: string
-  scope: Scope
-  granularity: Granularity
-  statuses: string[]
-  cashOnly: boolean
-  exportXlsx: boolean
-  fields: FieldDef[]
-}): string {
-  const { source, reportName, scope, granularity, statuses, cashOnly, exportXlsx, fields } = opts
-  const cat = scope.toLowerCase()
-  const slug = slugify(reportName)
-  const scopeRule = scope === 'General'
-    ? 'General → เห็นเฉพาะตัวเอง: filter created_by = currentUser.id (POS: created_by ; OPD/JO/Members: created_by). Seller match: staff_name = users.username ของ user ปัจจุบัน'
-    : 'Backoffice → เห็นทุกคน/ทุกสาขา: ไม่กรอง creator; group/แตกตาม seller/branch ตามต้องการ'
-  const fieldLines = fields.map(f => `  - ${f.label} [${f.source}]${f.granularity === 'item' ? ' (item-level)' : ''}${f.cross ? ' (cross-source join)' : ''}${f.future ? ' (ยังไม่มี data)' : ''}`).join('\n')
-  const statusLine = source.statuses.length === 0
-    ? '  - (source นี้ไม่มี status)'
-    : statuses.length > 0
-      ? `  - status IN (${statuses.map(s => `'${s}'`).join(', ')})`
-      : '  - ทุก status'
-
-  return `สร้าง report ใหม่ใน Clinic-CRM (Next.js App Router + Supabase).
-
-Path: app/(backend)/backend/reports/${cat}/${slug}/page.tsx
-ชื่อ Report: ${reportName}
-Source page: ${source.label}
-Tables: ${source.tables.join(', ')}
-
-Scope: ${scopeRule}
-
-Filters:
-${statusLine}
-${cashOnly ? '  - payment เฉพาะ cash/credit/transfer (ตัด wallet + complimentary) ด้วย cashRatio' : '  - รวมทุก payment'}
-
-Granularity: ${granularity === 'item' ? 'row ละ item (1 row = 1 transaction_item / job_order_item ; field ระดับ TX ซ้ำได้ตาม row)' : 'row ละ transaction (field ระดับ item ให้ aggregate: join ด้วย comma หรือ sum)'}
-
-Columns ที่ต้องการ:
-${fieldLines}
-
-กฎคำนวณ (ถ้ามี seller/มูลค่า):
-  - ใช้ helper computeSellerValues(tx) จาก app/(backend)/backend/reports/_components/report-utils.ts
-  - สูตร: billRatio = total/subtotal ; cashRatio = cash_paid/allPaid ; itemCash = item.subtotal × billRatio × cashRatio ; value = Σ itemCash × share_pct/100
-  - seller match ด้วย staff_name (transaction_item_staff.staff_id เป็น NULL)
-  - ทศนิยม 4 หลัก, แสดง 2 หลัก
-
-UI: ใช้ ReportShell + Th/Td จาก app/(backend)/backend/reports/_components/ReportShell ; date range + ปุ่ม Search ; helper fmt/fmtDate/toISO/currentMonthRange จาก report-utils
-Export XLSX: ${exportXlsx ? 'ต้องการ (ใช้ xlsx เหมือน report เดิม)' : 'ไม่ต้องการ'}
-ลงทะเบียน nav: เพิ่มใน app/(backend)/layout.tsx ใต้ group "${scope} Report"
-
-Void/Convert: status='voided' → filter confirmed ตัดออกเอง ; wallet convert → cashRatio ตัดออกเอง (ไม่ต้อง logic พิเศษ)`
+// ─── Field definitions ────────────────────────────────────────────────────────
+interface FieldDef {
+  key: string
+  label: string
+  group: string
+  mono?: boolean
+  right?: boolean
+  numeric?: boolean
+  render: (row: V4Row) => ReactNode
 }
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button onClick={onClick}
-      className={`rounded-full px-3.5 py-1.5 text-xs font-bold border transition-colors ${
-        active ? 'bg-indigo-600 text-white border-indigo-600' : 'border-gray-300 text-gray-500 hover:border-indigo-400'
-      }`}>
-      {children}
-    </button>
-  )
+const FIELDS: FieldDef[] = [
+  { key: 'created_at',       label: 'วันที่คีย์',       group: 'ธุรกรรม',                         render: r => fmtDate(r.created_at) },
+  { key: 'transaction_no',   label: 'เลขที่สัญญา',      group: 'ธุรกรรม', mono: true,              render: r => r.transaction_no },
+  { key: 'receipt_no',       label: 'เลขที่ใบเสร็จ',    group: 'ธุรกรรม', mono: true,              render: r => r.receipt_no ?? '—' },
+  { key: 'member_code',      label: 'รหัสสมาชิก',       group: 'ธุรกรรม', mono: true,              render: r => r.member_code ?? '—' },
+  { key: 'category_name',    label: 'Category',          group: 'สินค้า',                           render: r => r.category_name ?? '—' },
+  { key: 'group_name',       label: 'Group',             group: 'สินค้า',                           render: r => r.group_name ?? '—' },
+  { key: 'type_name',        label: 'Type',              group: 'สินค้า',                           render: r => r.type_name ?? '—' },
+  { key: 'bundle_code',      label: 'Bundle Code',       group: 'สินค้า',  mono: true,              render: r => r.bundle_code ?? '—' },
+  { key: 'sku_id',           label: 'Service Code ID',   group: 'สินค้า',  mono: true,              render: r => r.sku_id ?? '—' },
+  { key: 'service_id',       label: 'Service Code',      group: 'สินค้า',  mono: true,              render: r => r.service_id ?? '—' },
+  { key: 'service_name',     label: 'Service Name',      group: 'สินค้า',                           render: r => r.service_name ?? '—' },
+  { key: 'subtotal',         label: 'Subtotal',          group: 'มูลค่า',  right: true, numeric: true, render: r => fmt(r.subtotal) },
+  { key: 'discount',         label: 'Discount',          group: 'มูลค่า',  right: true, numeric: true, render: r => fmt(r.discount) },
+  { key: 'net_amount',       label: 'Net Amount',        group: 'มูลค่า',  right: true, numeric: true, render: r => fmt(r.net_amount) },
+  { key: 'payment_cash',     label: 'Payment Cash',      group: 'มูลค่า',  right: true, numeric: true, render: r => fmt(r.payment_cash) },
+  { key: 'payment_deposit',  label: 'Payment Deposit',   group: 'มูลค่า',  right: true, numeric: true, render: r => fmt(r.payment_deposit) },
+  { key: 'role',             label: 'Role',              group: 'พนักงาน', mono: true,              render: r => r.role },
+  { key: 'staff_name',       label: 'พนักงาน/Agency',   group: 'พนักงาน',                          render: r => r.staff_name },
+  { key: 'share_pct',        label: '% Share',           group: 'พนักงาน', right: true,             render: r => `${r.share_pct}%` },
+  { key: 'cash_ratio',       label: 'Cash Ratio',        group: 'การคำนวณ', right: true,            render: r => `${(r.cash_ratio * 100).toFixed(4)}%` },
+  { key: 'perf_value',       label: 'Performance Cash',  group: 'การคำนวณ', right: true, numeric: true, render: r => fmt(r.perf_value) },
+  { key: 'payment_channel',  label: 'ช่องทางชำระ',      group: 'การชำระ',                          render: r => r.payment_channel || '—' },
+  { key: 'payment_sub_type', label: 'Sub Type',          group: 'การชำระ',                          render: r => r.payment_sub_type || '—' },
+]
+
+const FIELD_MAP = Object.fromEntries(FIELDS.map(f => [f.key, f]))
+const GROUPS = [...new Set(FIELDS.map(f => f.group))]
+
+const STAFF_KEYS = new Set(['role', 'staff_name', 'share_pct', 'cash_ratio', 'perf_value'])
+function getDisplayRows(rs: V4Row[], cols: string[]): V4Row[] {
+  if (cols.some(k => STAFF_KEYS.has(k))) return rs
+  const seen = new Set<string>()
+  return rs.filter(r => {
+    if (seen.has(r.item_id)) return false
+    seen.add(r.item_id)
+    return true
+  })
 }
 
-export default function ReportBuilderPage() {
-  const [mode, setMode] = useState<Mode>('v1')
-  const [sourceId, setSourceId] = useState(SOURCE_PAGES[0].id)
-  const source = useMemo(() => SOURCE_PAGES.find(s => s.id === sourceId)!, [sourceId])
+// ─── Saved config ─────────────────────────────────────────────────────────────
+interface SavedConfig { name: string; columns: string[]; roleFilter: string }
+const STORAGE_KEY = 'v4_report_configs'
+function loadConfigs(): SavedConfig[] {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') } catch { return [] }
+}
+function persistConfigs(cfg: SavedConfig[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg))
+}
 
-  const [reportName, setReportName] = useState('')
-  const [scope, setScope] = useState<Scope>('General')
-  const [granularity, setGranularity] = useState<Granularity>('item')
-  const [statuses, setStatuses] = useState<Set<string>>(new Set(SOURCE_PAGES[0].statuses.slice(0, 1)))
-  const [cashOnly, setCashOnly] = useState(true)
-  const [exportXlsx, setExportXlsx] = useState(true)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [copied, setCopied] = useState(false)
+// ─── Supabase raw types ───────────────────────────────────────────────────────
+interface RawPayment extends PaymentForRatio { sub_type: string | null }
+interface RawStaff {
+  staff_name: string; role: string; share_pct: number; agency_id: string | null
+  agencies: { agency_code: string | null; first_name: string | null; last_name: string | null } | null
+}
+interface RawItem {
+  id: string; net_amount: number; subtotal: number; item_discount: number
+  payment_cash: number; payment_deposit: number
+  service_id: string | null; sku_id: string | null; sku_name: string | null; display_name: string | null
+  bundle_code: string | null; category_name: string | null; group_name: string | null; type_name: string | null
+  transaction_item_staff: RawStaff[]
+}
+interface RawTx {
+  id: string; created_at: string | null; transaction_no: string; contract_no: string | null; receipt_no: string | null
+  members: { member_code: string | null } | null
+  transaction_payments: RawPayment[]
+  transaction_items: RawItem[]
+}
 
-  const toggleField = (key: string) => {
-    setSelected(prev => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key); else next.add(key)
+// ─── Page ─────────────────────────────────────────────────────────────────────
+export default function V4ReportBuilderPage() {
+  const { selectedBranchId } = useBranch()
+  const { handleDbError } = useAlert()
+  const { from: defFrom, to: defTo } = currentMonthRange()
+
+  const [dateFrom, setDateFrom] = useState(defFrom)
+  const [dateTo, setDateTo] = useState(defTo)
+  const [roleFilter, setRoleFilter] = useState('all')
+  const [columns, setColumns] = useState<string[]>(['created_at', 'transaction_no', 'staff_name', 'role', 'service_name', 'perf_value'])
+  const [rows, setRows] = useState<V4Row[]>([])
+  const [searching, setSearching] = useState(false)
+  const [searched, setSearched] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [configs, setConfigs] = useState<SavedConfig[]>(() => loadConfigs())
+  const [saveName, setSaveName] = useState('')
+  const [showSave, setShowSave] = useState(false)
+
+  const dragKey = useRef<string | null>(null)
+  const dragOverKey = useRef<string | null>(null)
+
+  const addColumn = (key: string) => setColumns(p => p.includes(key) ? p : [...p, key])
+  const removeColumn = (key: string) => setColumns(p => p.filter(k => k !== key))
+
+  const onDragStart = (key: string) => { dragKey.current = key }
+  const onDragOver = (e: React.DragEvent, key: string) => { e.preventDefault(); dragOverKey.current = key }
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    const from = dragKey.current; const to = dragOverKey.current
+    if (!from || !to || from === to) return
+    setColumns(prev => {
+      const next = [...prev]
+      const fi = next.indexOf(from); const ti = next.indexOf(to)
+      next.splice(fi, 1); next.splice(ti, 0, from)
       return next
     })
+    dragKey.current = null; dragOverKey.current = null
   }
 
-  const toggleStatus = (s: string) => {
-    setStatuses(prev => {
-      const next = new Set(prev)
-      if (next.has(s)) next.delete(s); else next.add(s)
-      return next
-    })
+  const handleSearch = async () => {
+    setSearching(true)
+    const supabase = createClient()
+    let q = supabase
+      .from('transactions')
+      .select(`
+        id, created_at, transaction_no, contract_no, receipt_no,
+        members(member_code),
+        transaction_payments(channel_type, is_complimentary, amount, sub_type),
+        transaction_items(
+          id, net_amount, subtotal, item_discount, payment_cash, payment_deposit,
+          service_id, sku_id, sku_name, display_name,
+          bundle_code, category_name, group_name, type_name,
+          transaction_item_staff(
+            staff_name, role, share_pct, agency_id,
+            agencies(agency_code, first_name, last_name)
+          )
+        )
+      `)
+      .eq('status', 'confirmed')
+      .gte('created_at', toISO(dateFrom))
+      .lte('created_at', toISO(dateTo, true))
+      .order('created_at', { ascending: false })
+    if (selectedBranchId) q = q.eq('branch_id', selectedBranchId)
+
+    const { data, error } = await q
+    if (error) { handleDbError(error, 'V4 Report'); setSearching(false); return }
+
+    const out: V4Row[] = []
+    for (const tx of (data ?? []) as unknown as RawTx[]) {
+      const ratio = cashRatio(tx.transaction_payments ?? [])
+      const channels = [...new Set(
+        (tx.transaction_payments ?? []).filter(p => !p.is_complimentary).map(p => p.channel_type)
+      )].join(', ')
+      const subTypes = [...new Set(
+        (tx.transaction_payments ?? []).filter(p => !p.is_complimentary && p.sub_type).map(p => p.sub_type!)
+      )].join(', ') || '—'
+      for (const item of tx.transaction_items ?? []) {
+        const itemPerf = itemPerformanceValue(item.net_amount, ratio)
+        for (const s of item.transaction_item_staff ?? []) {
+          if (roleFilter !== 'all' && s.role !== roleFilter) continue
+          const agencyName = s.agencies
+            ? (s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' '))
+            : null
+          const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
+          out.push({
+            key: `${item.id}-${s.role}-${s.staff_name}`,
+            item_id: item.id,
+            created_at: tx.created_at,
+            transaction_no: tx.contract_no ?? tx.transaction_no,
+            receipt_no: tx.receipt_no,
+            member_code: tx.members?.member_code ?? null,
+            category_name: item.category_name ?? null,
+            group_name: item.group_name ?? null,
+            type_name: item.type_name ?? null,
+            bundle_code: item.bundle_code ?? null,
+            sku_id: item.sku_id ?? null,
+            service_id: item.service_id ?? null,
+            service_name: item.display_name ?? item.sku_name ?? null,
+            discount: item.item_discount ?? 0,
+            subtotal: item.subtotal,
+            net_amount: item.net_amount,
+            payment_cash: item.payment_cash ?? 0,
+            payment_deposit: item.payment_deposit ?? 0,
+            payment_channel: channels,
+            payment_sub_type: subTypes,
+            role: s.role,
+            staff_name: agencyName ?? s.staff_name,
+            share_pct: Number(s.share_pct),
+            cash_ratio: ratio,
+            perf_value: value,
+          })
+        }
+      }
+    }
+    setRows(out)
+    setSearched(true)
+    setSearching(false)
   }
 
-  const onPickSource = (id: string) => {
-    setSourceId(id)
-    setSelected(new Set())
-    const next = SOURCE_PAGES.find(s => s.id === id)!
-    setStatuses(new Set(next.statuses.slice(0, 1)))
+  const handleExport = () => {
+    setExporting(true)
+    try {
+      const exportData = getDisplayRows(rows, columns).map(r => {
+        const obj: Record<string, unknown> = {}
+        for (const key of columns) {
+          const f = FIELD_MAP[key]
+          if (!f) continue
+          if (key === 'cash_ratio') obj[f.label] = `${(r.cash_ratio * 100).toFixed(4)}%`
+          else if (key === 'created_at') obj[f.label] = fmtDate(r.created_at)
+          else obj[f.label] = (r as unknown as Record<string, unknown>)[key]
+        }
+        return obj
+      })
+      const ws = XLSX.utils.json_to_sheet(exportData)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Report')
+      XLSX.writeFile(wb, `v4_report_${dateFrom}_${dateTo}.xlsx`)
+    } finally { setExporting(false) }
   }
 
-  const chosenFields = source.fields.filter(f => selected.has(f.key))
-  const prompt = useMemo(() => buildPrompt({
-    source, reportName: reportName || '(ตั้งชื่อ report)', scope, granularity,
-    statuses: [...statuses], cashOnly, exportXlsx, fields: chosenFields,
-  }), [source, reportName, scope, granularity, statuses, cashOnly, exportXlsx, chosenFields])
-
-  const copyPrompt = async () => {
-    await navigator.clipboard.writeText(prompt)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+  const handleSave = () => {
+    if (!saveName.trim()) return
+    const updated: SavedConfig[] = [
+      { name: saveName.trim(), columns, roleFilter },
+      ...configs.filter(c => c.name !== saveName.trim()),
+    ]
+    setConfigs(updated); persistConfigs(updated)
+    setSaveName(''); setShowSave(false)
   }
+
+  const handleLoad = (cfg: SavedConfig) => { setColumns(cfg.columns); setRoleFilter(cfg.roleFilter) }
+  const handleDeleteConfig = (name: string) => {
+    const updated = configs.filter(c => c.name !== name)
+    setConfigs(updated); persistConfigs(updated)
+  }
+
+  const displayRows = getDisplayRows(rows, columns)
+  const numericKeys = columns.filter(k => FIELD_MAP[k]?.numeric)
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6">
+    <div className="p-6 max-w-7xl mx-auto space-y-5">
 
-      <div className="flex items-center gap-3">
-        <div className="p-2.5 bg-indigo-100 rounded-2xl">
-          <Wrench size={22} className="text-indigo-600" />
-        </div>
-        <div>
-          <h1 className="text-lg font-bold text-gray-900">Report Builder</h1>
-          <p className="text-sm text-gray-400">เลือก source + field → gen prompt สำหรับสั่งสร้าง report (ใช้ได้แม้ /clear)</p>
-        </div>
+      {/* Header */}
+      <div>
+        <h1 className="text-lg font-bold text-gray-900">Report Builder V4</h1>
+        <p className="text-sm text-gray-400 mt-0.5">คลิก field เพื่อเพิ่ม · ลากเพื่อเรียงลำดับ · กด Run · บันทึก layout ได้</p>
       </div>
 
-      {/* Mode toggle */}
-      <div className="flex border border-gray-200 rounded-2xl p-1 bg-gray-50 self-start">
-        <button onClick={() => setMode('v1')}
-          className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors ${
-            mode === 'v1' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-400 hover:text-gray-600'
-          }`}>
-          V1 · Quick Build
-        </button>
-        <button onClick={() => setMode('v2')}
-          className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors ${
-            mode === 'v2' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-400 hover:text-gray-600'
-          }`}>
-          V2 · Tool Builder
-        </button>
-        <button onClick={() => setMode('v3')}
-          className={`rounded-xl px-4 py-1.5 text-xs font-bold transition-colors ${
-            mode === 'v3' ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-400 hover:text-gray-600'
-          }`}>
-          V3 · Live
-        </button>
-      </div>
-
-      {mode !== 'v3' && (
-      <>
-      {/* STEP 1 — Source */}
-      <section className="bg-white rounded-2xl border border-gray-200 p-5">
-        <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-3">1 · เลือกหน้า Source</p>
-        <div className="flex flex-wrap gap-2">
-          {SOURCE_PAGES.map(s => (
-            <Chip key={s.id} active={s.id === sourceId} onClick={() => onPickSource(s.id)}>{s.label}</Chip>
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-gray-500">{source.desc}</p>
-        <div className="mt-2 flex flex-wrap gap-1">
-          {source.tables.map(t => (
-            <span key={t} className="inline-flex items-center gap-1 text-[10px] font-mono text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">
-              <Database size={9} />{t}
-            </span>
-          ))}
-        </div>
-      </section>
-
-      {/* Report ideas */}
-      <section className="bg-amber-50 rounded-2xl border border-amber-100 p-5">
-        <div className="flex items-center gap-2 mb-3">
-          <Lightbulb size={15} className="text-amber-500" />
-          <p className="text-xs font-bold text-amber-700 uppercase tracking-wide">Report ที่ทำได้จาก source นี้</p>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {source.reports.map(r => (
-            <button key={r.name} onClick={() => { setReportName(r.name); setScope(r.category) }}
-              className="text-left rounded-xl bg-white border border-amber-100 px-3 py-2 hover:border-amber-300 transition-colors">
-              <div className="flex items-center gap-2">
-                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${r.category === 'General' ? 'bg-indigo-100 text-indigo-600' : 'bg-emerald-100 text-emerald-600'}`}>{r.category}</span>
-                <span className="text-xs font-semibold text-gray-800">{r.name}</span>
+      {/* Saved configs */}
+      {configs.length > 0 && (
+        <div className="bg-gray-50 rounded-2xl border border-gray-200 p-4">
+          <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-2">Layout บันทึกไว้</p>
+          <div className="flex flex-wrap gap-2">
+            {configs.map(c => (
+              <div key={c.name} className="flex items-center gap-1 bg-white border border-gray-200 rounded-full px-3 py-1">
+                <button onClick={() => handleLoad(c)} className="text-xs font-semibold text-indigo-600 hover:text-indigo-800">{c.name}</button>
+                <button onClick={() => handleDeleteConfig(c.name)} className="text-gray-300 hover:text-red-400 ml-1 flex items-center"><X size={11} /></button>
               </div>
-              <p className="text-[11px] text-gray-400 mt-0.5">{r.desc}</p>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+
+        {/* Left — palette + filters */}
+        <div className="lg:col-span-1 space-y-4">
+
+          <div className="bg-white rounded-2xl border border-gray-200 p-4">
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wide mb-3">Fields ที่ใช้ได้</p>
+            {GROUPS.map(group => (
+              <div key={group} className="mb-3 last:mb-0">
+                <p className="text-[9px] font-bold text-gray-300 uppercase tracking-wider mb-1.5">{group}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {FIELDS.filter(f => f.group === group).map(f => {
+                    const on = columns.includes(f.key)
+                    return (
+                      <button key={f.key} onClick={() => on ? removeColumn(f.key) : addColumn(f.key)}
+                        className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border transition-colors ${
+                          on ? 'bg-indigo-600 text-white border-indigo-600' : 'border-gray-200 text-gray-600 hover:border-indigo-300 hover:text-indigo-600'
+                        }`}>
+                        {on ? <X size={9} /> : <Plus size={9} />}
+                        {f.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
+            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wide">Filters</p>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[10px] font-semibold text-gray-500 block mb-1">จากวันที่</label>
+                <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+                  className="w-full text-xs rounded-lg border border-gray-300 px-2 py-1.5 text-gray-900" />
+              </div>
+              <div>
+                <label className="text-[10px] font-semibold text-gray-500 block mb-1">ถึงวันที่</label>
+                <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+                  className="w-full text-xs rounded-lg border border-gray-300 px-2 py-1.5 text-gray-900" />
+              </div>
+            </div>
+            <div>
+              <label className="text-[10px] font-semibold text-gray-500 block mb-1">Role</label>
+              <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)}
+                className="w-full text-xs rounded-lg border border-gray-300 px-2 py-1.5 text-gray-900">
+                <option value="all">ทุก Role</option>
+                <option value="sales">Sales</option>
+                <option value="agency">Agency</option>
+                <option value="doctor">Doctor</option>
+              </select>
+            </div>
+            <button onClick={handleSearch} disabled={searching}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60 transition-colors">
+              <Play size={14} />
+              {searching ? 'กำลังดึง...' : 'Run Query'}
             </button>
-          ))}
-        </div>
-      </section>
-
-      {/* STEP 2 — Options */}
-      <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4">
-        <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">2 · ตั้งค่า Report</p>
-
-        <div>
-          <label className="text-xs font-semibold text-gray-500 block mb-1">ชื่อ Report</label>
-          <input value={reportName} onChange={e => setReportName(e.target.value)}
-            placeholder="เช่น รายการขายของฉัน"
-            className="w-full rounded-xl border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-        </div>
-
-        <div className="flex flex-wrap gap-6">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 mb-1.5">Scope</p>
-            <div className="flex gap-2">
-              <Chip active={scope === 'General'} onClick={() => setScope('General')}>General (ตัวเอง)</Chip>
-              <Chip active={scope === 'Backoffice'} onClick={() => setScope('Backoffice')}>Backoffice (ทุกคน)</Chip>
-            </div>
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-gray-500 mb-1.5">Granularity</p>
-            <div className="flex gap-2">
-              <Chip active={granularity === 'item'} onClick={() => setGranularity('item')}>row ละ item</Chip>
-              <Chip active={granularity === 'tx'} onClick={() => setGranularity('tx')}>row ละ TX</Chip>
-            </div>
           </div>
         </div>
 
-        {source.statuses.length > 0 && (
-          <div>
-            <p className="text-xs font-semibold text-gray-500 mb-1.5">Status (เลือกได้หลายตัว)</p>
-            <div className="flex flex-wrap gap-2">
-              {source.statuses.map(s => (
-                <Chip key={s} active={statuses.has(s)} onClick={() => toggleStatus(s)}>{s}</Chip>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Right — column builder + results */}
+        <div className="lg:col-span-2 space-y-4">
 
-        <div className="flex flex-wrap gap-4">
-          <label className="flex items-center gap-2 text-xs font-medium text-gray-600 cursor-pointer">
-            <input type="checkbox" checked={cashOnly} onChange={e => setCashOnly(e.target.checked)} className="accent-indigo-600" />
-            ตัด Wallet/Comp (cashRatio)
-          </label>
-          <label className="flex items-center gap-2 text-xs font-medium text-gray-600 cursor-pointer">
-            <input type="checkbox" checked={exportXlsx} onChange={e => setExportXlsx(e.target.checked)} className="accent-indigo-600" />
-            Export XLSX
-          </label>
-        </div>
-      </section>
-      </>
-      )}
-
-      {/* V1: Steps 3 & 4 */}
-      {mode === 'v1' && (
-        <>
-          <section className="bg-white rounded-2xl border border-gray-200 p-5">
-            <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-3">3 · เลือก Columns ({chosenFields.length})</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {source.fields.map(f => {
-                const on = selected.has(f.key)
-                return (
-                  <button key={f.key} onClick={() => toggleField(f.key)}
-                    className={`text-left rounded-xl border px-3 py-2 transition-colors ${on ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 hover:border-gray-300'}`}>
-                    <div className="flex items-center gap-2">
-                      <span className={`w-4 h-4 rounded flex items-center justify-center ${on ? 'bg-indigo-600' : 'border border-gray-300'}`}>
-                        {on && <Check size={11} className="text-white" />}
-                      </span>
-                      <span className="text-xs font-semibold text-gray-800">{f.label}</span>
-                      {f.granularity === 'item' && <span className="text-[9px] font-bold text-purple-500 bg-purple-50 px-1 rounded">item</span>}
-                      {f.cross && <span className="text-[9px] font-bold text-blue-500 bg-blue-50 px-1 rounded">cross</span>}
-                      {f.future && <span className="text-[9px] font-bold text-gray-400 bg-gray-100 px-1 rounded">future</span>}
-                    </div>
-                    <p className="text-[10px] text-gray-400 font-mono mt-0.5 ml-6 truncate">{f.source}</p>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-
-          <section className="bg-white rounded-2xl border border-gray-200 p-5">
+          <div className="bg-white rounded-2xl border border-gray-200 p-4">
             <div className="flex items-center justify-between mb-3">
-              <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">4 · Prompt (copy ไปสั่งสร้าง report)</p>
-              <button onClick={copyPrompt}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 transition-colors">
-                {copied ? <><Check size={13} /> คัดลอกแล้ว</> : <><Copy size={13} /> Copy</>}
-              </button>
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wide">
+                Columns ({columns.length}) — ลากเพื่อเรียงลำดับ
+              </p>
+              <div className="flex gap-2">
+                {searched && rows.length > 0 && (
+                  <>
+                    <button onClick={() => setShowSave(s => !s)}
+                      className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:border-indigo-300 hover:text-indigo-600 transition-colors">
+                      <Save size={12} /> บันทึก Layout
+                    </button>
+                    <button onClick={handleExport} disabled={exporting}
+                      className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors">
+                      <Download size={12} /> Export XLSX
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-            <pre className="bg-gray-900 rounded-xl p-4 text-[11px] font-mono text-gray-300 leading-relaxed overflow-x-auto whitespace-pre-wrap">{prompt}</pre>
-          </section>
-        </>
-      )}
 
-      {/* V2: Tool Builder */}
-      {mode === 'v2' && (
-        <V2Builder
-          source={source}
-          reportName={reportName}
-          scope={scope}
-          granularity={granularity}
-          statuses={statuses}
-          cashOnly={cashOnly}
-          exportXlsx={exportXlsx}
-        />
-      )}
+            {showSave && (
+              <div className="flex gap-2 mb-3">
+                <input value={saveName} onChange={e => setSaveName(e.target.value)}
+                  placeholder="ชื่อ layout..." onKeyDown={e => e.key === 'Enter' && handleSave()}
+                  className="flex-1 text-xs rounded-lg border border-gray-300 px-2 py-1.5 text-gray-900" />
+                <button onClick={handleSave} className="text-xs px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">บันทึก</button>
+                <button onClick={() => setShowSave(false)} className="text-xs px-3 py-1.5 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50">ยกเลิก</button>
+              </div>
+            )}
 
-      {/* V3: Live */}
-      {mode === 'v3' && <V3Live />}
+            {columns.length === 0 ? (
+              <p className="text-xs text-gray-400 text-center py-6">คลิก field ทางซ้ายเพื่อเพิ่ม column</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5" onDrop={onDrop} onDragOver={e => e.preventDefault()}>
+                {columns.map(key => {
+                  const f = FIELD_MAP[key]
+                  return (
+                    <div key={key} draggable
+                      onDragStart={() => onDragStart(key)}
+                      onDragOver={e => onDragOver(e, key)}
+                      className="flex items-center gap-1 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs px-2.5 py-1 rounded-full cursor-grab active:cursor-grabbing select-none">
+                      <GripVertical size={10} className="text-indigo-400" />
+                      {f?.label ?? key}
+                      <button onClick={() => removeColumn(key)} className="text-indigo-300 hover:text-indigo-600 ml-0.5 flex items-center"><X size={10} /></button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
 
+          {searched && (
+            <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-100">
+                <p className="text-xs font-bold text-gray-600">
+                {displayRows.length.toLocaleString()} rows
+                {rows.length !== displayRows.length && <span className="text-gray-400 font-normal ml-1">(ทั้งหมด {rows.length.toLocaleString()} รายการ)</span>}
+              </p>
+              </div>
+              <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-white z-10 shadow-sm">
+                    <tr className="border-b border-gray-200">
+                      {columns.map(key => {
+                        const f = FIELD_MAP[key]
+                        return (
+                          <th key={key} className={`px-3 py-2 text-[10px] font-bold text-gray-500 uppercase tracking-wide whitespace-nowrap ${f?.right ? 'text-right' : 'text-left'}`}>
+                            {f?.label ?? key}
+                          </th>
+                        )
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {displayRows.map(r => (
+                      <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
+                        {columns.map(key => {
+                          const f = FIELD_MAP[key]
+                          return (
+                            <td key={key} className={`px-3 py-2 text-xs whitespace-nowrap ${f?.mono ? 'font-mono text-gray-600' : 'text-gray-800'} ${f?.right ? 'text-right' : ''}`}>
+                              {f?.render(r)}
+                            </td>
+                          )
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                  {numericKeys.length > 0 && displayRows.length > 0 && (
+                    <tfoot className="sticky bottom-0 bg-gray-50">
+                      <tr className="border-t border-gray-200 font-semibold">
+                        {columns.map((key, i) => {
+                          if (!FIELD_MAP[key]?.numeric) {
+                            return <td key={key} className="px-3 py-2 text-xs text-gray-500">{i === 0 ? 'รวม' : ''}</td>
+                          }
+                          const total = displayRows.reduce((s, r) => s + (Number((r as unknown as Record<string, unknown>)[key]) || 0), 0)
+                          return <td key={key} className="px-3 py-2 text-xs text-right">{fmt(total)}</td>
+                        })}
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }
