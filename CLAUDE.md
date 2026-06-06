@@ -14,6 +14,13 @@
 - **Pordee Mode**: Always use `/pordee full` - terse Thai, drop particles (ครับ, ค่ะ, นั่นคือ, จริงๆแล้ว), keep technical English
 - Respond in Thai only when possible
 
+## Plan Persistence (plan.md)
+- ทุกครั้งที่ใช้ `/plan` แล้วได้คำตอบ/แผน → **ถามผู้ใช้เสมอ** ว่า "จดบันทึกแผนนี้เป็น `plan.md` ไหม?"
+- ถ้าผู้ใช้ตอบ OK → เขียน/ผนวกแผนลง `plan.md` ที่ root project
+- **เริ่มต้นทุก Session**: อ่าน `plan.md` ก่อน เพื่อทบทวน roadmap ของภารกิจที่ค้างอยู่
+- **เสร็จงาน + ผู้ใช้ยืนยัน OK** → ลบ/clear แผนส่วนที่ทำเสร็จออกจาก `plan.md`
+- `plan.md` ว่าง = ไม่มีแผนค้าง
+
 ## Tech Stack
 - **Frontend**: Next.js 15+ (App Router)
 - **UI**: Shadcn/ui + Tailwind CSS 4+
