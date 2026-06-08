@@ -27,7 +27,11 @@ function distributePercent(n: number): number[] {
 export default function BranchModal({ splits, allBranches, total: totalProp, onChange, onClose }: Props) {
   const total = Number.isFinite(totalProp) ? totalProp : 0
   const [unit, setUnit] = useState<AllocationUnit>('pct')
-  const [localSplits, setLocalSplits] = useState<BranchSplit[]>(splits)
+  const [localSplits, setLocalSplits] = useState<BranchSplit[]>(() =>
+    total > 0
+      ? splits.map(s => ({ ...s, amount: round4(total * s.sharePct / 100) }))
+      : splits
+  )
   const [search, setSearch] = useState('')
 
   const totalPct = localSplits.reduce((sum, s) => sum + s.sharePct, 0)
@@ -123,6 +127,7 @@ export default function BranchModal({ splits, allBranches, total: totalProp, onC
                       {unit === 'pct' ? (
                         <>
                           <input type="number" min={0} step={0.01} value={s.sharePct}
+                            onFocus={e => e.currentTarget.select()}
                             onChange={e => updatePct(s.branchId, e.target.value)}
                             className="w-20 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
                           <span className="text-xs text-gray-400">%</span>
@@ -130,6 +135,7 @@ export default function BranchModal({ splits, allBranches, total: totalProp, onC
                       ) : (
                         <>
                           <input type="number" min={0} step={0.01} value={s.amount}
+                            onFocus={e => e.currentTarget.select()}
                             onChange={e => updateAmt(s.branchId, e.target.value)}
                             className="w-24 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
                           <span className="text-xs text-gray-400">฿</span>

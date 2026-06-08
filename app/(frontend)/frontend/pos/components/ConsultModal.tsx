@@ -183,6 +183,7 @@ export default function ConsultModal({
                       {unit === 'pct' ? (
                         <>
                           <input type="number" min={0} step={0.01} value={c.sharePct}
+                            onFocus={e => e.currentTarget.select()}
                             onChange={e => updatePct(c.staffId, e.target.value)}
                             className="w-20 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-500" />
                           <span className="text-xs text-gray-400">%</span>
@@ -190,6 +191,7 @@ export default function ConsultModal({
                       ) : (
                         <>
                           <input type="number" min={0} step={0.01} value={c.amount}
+                            onFocus={e => e.currentTarget.select()}
                             onChange={e => updateAmt(c.staffId, e.target.value)}
                             className="w-24 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-purple-500" />
                           <span className="text-xs text-gray-400">฿</span>

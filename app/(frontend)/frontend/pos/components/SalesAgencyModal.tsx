@@ -305,6 +305,7 @@ export default function SalesAgencyModal({
                         {unit === 'pct' ? (
                           <>
                             <input type="number" min={0} step={0.01} value={p.sharePct}
+                              onFocus={e => e.currentTarget.select()}
                               onChange={e => updateSalePct(p.userId, e.target.value)}
                               className="w-16 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
                             <span className="text-xs text-gray-400">%</span>
@@ -312,6 +313,7 @@ export default function SalesAgencyModal({
                         ) : (
                           <>
                             <input type="number" min={0} step={0.01} value={p.amount}
+                              onFocus={e => e.currentTarget.select()}
                               onChange={e => updateSaleAmt(p.userId, e.target.value)}
                               className="w-20 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
                             <span className="text-xs text-gray-400">฿</span>
@@ -376,6 +378,7 @@ export default function SalesAgencyModal({
                         {unit === 'pct' ? (
                           <>
                             <input type="number" min={0} step={0.01} value={x.sharePct}
+                              onFocus={e => e.currentTarget.select()}
                               onChange={e => updateAgencyPct(x.agencyId, e.target.value)}
                               className="w-16 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-amber-500" />
                             <span className="text-xs text-gray-400">%</span>
@@ -383,6 +386,7 @@ export default function SalesAgencyModal({
                         ) : (
                           <>
                             <input type="number" min={0} step={0.01} value={x.amount}
+                              onFocus={e => e.currentTarget.select()}
                               onChange={e => updateAgencyAmt(x.agencyId, e.target.value)}
                               className="w-20 rounded border border-gray-300 text-right text-sm px-1.5 py-0.5 text-gray-900 focus:outline-none focus:ring-1 focus:ring-amber-500" />
                             <span className="text-xs text-gray-400">฿</span>

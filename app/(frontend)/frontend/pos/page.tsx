@@ -80,7 +80,7 @@ export default function PosPage() {
   const [bundleTypes, setBundleTypes] = useState<BundleTyp[]>([])
   const [filteredBundleGroups, setFilteredBundleGroups] = useState<BundleGrp[]>([])
   const [filteredBundleTypes, setFilteredBundleTypes] = useState<BundleTyp[]>([])
-  const [kindFilter, setKindFilter] = useState<KindFilter | null>(null)
+  const [kindFilter, setKindFilter] = useState<KindFilter | null>('service')
   const [catFilter, setCatFilter] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
@@ -165,7 +165,8 @@ export default function PosPage() {
       const liveSkus = ((s ?? []) as SkuRow[]).filter(isLive)
       const bundleSkus = ((bdl ?? []) as unknown as BundleRaw[]).map(bundleToSkuRow)
       setSkus([...liveSkus, ...bundleSkus])
-      setCats(c ?? []); setGroups(g ?? []); setFilteredGroups(g ?? []); setTypes(t ?? []); setFilteredTypes(t ?? [])
+      const _g = g ?? [], _t = t ?? [], _svcG = _g.filter(x => x.kind === 'service')
+      setCats(c ?? []); setGroups(_g); setFilteredGroups(_svcG); setTypes(_t); setFilteredTypes(_t.filter(x => _svcG.some(sg => sg.id === x.group_id)))
       setAllBranches((b ?? []) as BranchSnap[])
       setAllStaff(((st ?? []) as Array<{ id: string; name: string; code: string | null; role: string; doctor_group_id: string | null }>).map(r => ({
         id: r.id, name: r.name, code: r.code, role: r.role as ClinicStaff['role'], doctorGroupId: r.doctor_group_id,
