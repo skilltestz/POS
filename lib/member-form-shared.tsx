@@ -41,6 +41,27 @@ export const NATIONALITY_LIST = [
   'Turkish', 'Ukrainian', 'Vietnamese',
 ]
 
+export const MONTHS = [
+  { value: 1, label: '1 มกราคม' },
+  { value: 2, label: '2 กุมภาพันธ์' },
+  { value: 3, label: '3 มีนาคม' },
+  { value: 4, label: '4 เมษายน' },
+  { value: 5, label: '5 พฤษภาคม' },
+  { value: 6, label: '6 มิถุนายน' },
+  { value: 7, label: '7 กรกฎาคม' },
+  { value: 8, label: '8 สิงหาคม' },
+  { value: 9, label: '9 กันยายน' },
+  { value: 10, label: '10 ตุลาคม' },
+  { value: 11, label: '11 พฤศจิกายน' },
+  { value: 12, label: '12 ธันวาคม' },
+] as const
+
+export function getNationalityList(type: 'thai' | 'foreign'): string[] {
+  const withoutThai = NATIONALITY_LIST.filter(n => n !== 'Thai').sort()
+  if (type === 'thai') return ['Thai', ...withoutThai]
+  return ['Thai', ...withoutThai].sort()
+}
+
 export const THAI_PROVINCES = [
   'กระบี่', 'กรุงเทพมหานคร', 'กาญจนบุรี', 'กาฬสินธุ์', 'กำแพงเพชร',
   'ขอนแก่น', 'จันทบุรี', 'ฉะเชิงเทรา', 'ชลบุรี', 'ชัยนาท', 'ชัยภูมิ',
@@ -60,10 +81,8 @@ export const THAI_PROVINCES = [
 export const inputCls = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
 export const selectCls = "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
 
-export function sanitizePhone(value: string, _cc: string, strip0: boolean): string {
-  const digits = value.replace(/\D/g, '')
-  if (strip0 && digits.startsWith('0')) return digits.slice(1)
-  return digits
+export function sanitizePhone(value: string, _cc: string, _strip0: boolean): string {
+  return value.replace(/\D/g, '')
 }
 
 export function parsePhoneField(phone: string | null | undefined): PhoneField {
@@ -78,7 +97,11 @@ export function parsePhoneField(phone: string | null | undefined): PhoneField {
 
 export function buildPhone(field: PhoneField): string | null {
   if (!field.number.trim()) return null
-  return `${field.countryCode}${field.number.trim()}`
+  const country = COUNTRY_CODES.find(c => c.code === field.countryCode)
+  const num = country?.strip0 && field.number.startsWith('0')
+    ? field.number.slice(1)
+    : field.number
+  return `${field.countryCode}${num.trim()}`
 }
 
 export function buildDOB(day: string, month: string, year: string): string | null {
@@ -168,7 +191,7 @@ export function PhoneInput({ value, onChange, placeholder }: {
       <input
         type="text" inputMode="numeric" value={value.number}
         onChange={e => onChange({ ...value, number: sanitizePhone(e.target.value, value.countryCode, country.strip0) })}
-        placeholder={placeholder ?? '831923592'} className={inputCls} maxLength={15}
+        placeholder={placeholder ?? '831923592'} className={inputCls} maxLength={country.strip0 ? 10 : 20}
       />
     </div>
   )

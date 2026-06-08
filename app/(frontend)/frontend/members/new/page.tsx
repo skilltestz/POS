@@ -17,7 +17,7 @@ import {
   type PhoneField,
   type PickerState,
   PICKER_CLOSED,
-  NATIONALITY_LIST,
+  MONTHS,
   THAI_PROVINCES,
   inputCls,
   selectCls,
@@ -26,6 +26,7 @@ import {
   Field,
   TagInput,
   PhoneInput,
+  getNationalityList,
 } from '@/lib/member-form-shared'
 
 type DropdownConfig = Tables<'dropdown_configs'>
@@ -210,6 +211,31 @@ export default function NewMemberPage() {
     if (!form.branch_id) { msgs.push('กรุณาเลือกสาขา'); fields.push(null) }
     if (!form.nationality.trim()) { msgs.push('กรุณากรอกสัญชาติ'); fields.push('nationality') }
 
+    const hasDay = !!form.dob_day
+    const hasMonth = !!form.dob_month
+    const hasYear = !!form.dob_year
+    if (hasDay || hasMonth || hasYear) {
+      if (!hasDay || !hasMonth || !hasYear) {
+        msgs.push('วันเกิด: กรอกวัน เดือน และปีให้ครบทั้ง 3 ช่อง'); fields.push(null)
+      } else {
+        const d = parseInt(form.dob_day)
+        const mo = parseInt(form.dob_month)
+        const y = parseInt(form.dob_year)
+        const currentYear = new Date().getFullYear()
+        if (isNaN(d) || d < 1 || d > 31) {
+          msgs.push('วันเกิด: วันต้องอยู่ระหว่าง 1–31'); fields.push(null)
+        } else if (isNaN(y) || y < 1900 || y > currentYear) {
+          msgs.push(`วันเกิด: ปีต้องอยู่ระหว่าง ค.ศ. 1900–${currentYear}`); fields.push(null)
+        } else {
+          const maxDays = [31, 28 + (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 1 : 0),
+            31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+          if (d > maxDays[mo - 1]) {
+            msgs.push(`วันเกิด: เดือนที่เลือกมีไม่ถึง ${d} วัน`); fields.push(null)
+          }
+        }
+      }
+    }
+
     return { msgs, fields }
   }
 
@@ -283,7 +309,6 @@ export default function NewMemberPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (saving) return
-    if (form.dob_year && parseInt(form.dob_year) > 2100) { alert('ปีเกิดไม่ถูกต้อง (เกิน ค.ศ. 2100)'); return }
     if (idNumberError) { alert(idNumberError); return }
     if (checkingIdNumber) { alert('กำลังตรวจสอบเลขบัตรประชาชน...'); return }
 
@@ -421,9 +446,12 @@ export default function NewMemberPage() {
                 <div className="flex items-center gap-2">
                   <input type="number" value={form.dob_day} onChange={e => set('dob_day', e.target.value)} placeholder="วัน" min={1} max={31} className={`${inputCls} w-20 text-center`} />
                   <span className="text-gray-400 text-sm">/</span>
-                  <input type="number" value={form.dob_month} onChange={e => set('dob_month', e.target.value)} placeholder="เดือน" min={1} max={12} className={`${inputCls} w-20 text-center`} />
+                  <select value={form.dob_month} onChange={e => set('dob_month', e.target.value)} className={`${selectCls} w-44`}>
+                    <option value="">— เดือน —</option>
+                    {MONTHS.map(m => <option key={m.value} value={String(m.value)}>{m.label}</option>)}
+                  </select>
                   <span className="text-gray-400 text-sm">/</span>
-                  <input type="number" value={form.dob_year} onChange={e => { const v = e.target.value; set('dob_year', v); if (v && parseInt(v) > 2100) alert('ปีเกิดไม่ถูกต้อง (เกิน ค.ศ. 2100)') }} placeholder="ปี ค.ศ." min={1900} max={2100} className={`${inputCls} w-28 text-center`} />
+                  <input type="number" value={form.dob_year} onChange={e => set('dob_year', e.target.value)} placeholder="ปี ค.ศ." min={1900} max={new Date().getFullYear()} className={`${inputCls} w-28 text-center`} />
                 </div>
                 <p className="text-[11px] text-gray-400 mt-1">ไม่บังคับ — กรอกเป็น ค.ศ. เช่น 15 / 3 / 1990</p>
               </Field>
@@ -447,7 +475,7 @@ export default function NewMemberPage() {
               <Field label="สัญชาติ" required>
                 <select ref={el => { fieldRefs.current['nationality'] = el }} value={form.nationality} onChange={e => set('nationality', e.target.value)} className={selectCls}>
                   <option value="">— เลือก —</option>
-                  {NATIONALITY_LIST.map(n => <option key={n} value={n}>{n}</option>)}
+                  {getNationalityList(form.nationality_type).map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </Field>
             </section>
