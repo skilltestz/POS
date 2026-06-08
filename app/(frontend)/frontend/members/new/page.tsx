@@ -501,6 +501,19 @@ export default function NewMemberPage() {
             <section className="space-y-4">
               <h2 className="text-sm font-semibold text-gray-700 border-b pb-2">ที่อยู่</h2>
 
+              <Field label="บ้านเลขที่">
+                <input type="text" value={form.address_no} onChange={e => set('address_no', e.target.value)} placeholder="เลขที่" maxLength={20} className={inputCls} />
+              </Field>
+              <Field label="ซอย/ตรอก">
+                <input type="text" value={form.address_lane} onChange={e => set('address_lane', e.target.value)} placeholder="ซอย" maxLength={20} className={inputCls} />
+              </Field>
+              <Field label="หมู่">
+                <input type="text" value={form.address_moo} onChange={e => set('address_moo', e.target.value)} placeholder="หมู่" maxLength={20} className={inputCls} />
+              </Field>
+              <Field label="ถนน">
+                <input type="text" value={form.address_road} onChange={e => set('address_road', e.target.value)} placeholder="ถนน" maxLength={20} className={inputCls} />
+              </Field>
+
               <Field label="จังหวัด">
                 {form.nationality_type === 'thai' ? (
                   <select value={form.address_province} onChange={e => handleProvinceChange(e.target.value)} className={selectCls}>
@@ -586,19 +599,6 @@ export default function NewMemberPage() {
                     </div>
                   )}
                 </div>
-              </Field>
-
-              <Field label="บ้านเลขที่">
-                <input type="text" value={form.address_no} onChange={e => set('address_no', e.target.value)} placeholder="เลขที่" maxLength={20} className={inputCls} />
-              </Field>
-              <Field label="ซอย/ตรอก">
-                <input type="text" value={form.address_lane} onChange={e => set('address_lane', e.target.value)} placeholder="ซอย" maxLength={20} className={inputCls} />
-              </Field>
-              <Field label="หมู่">
-                <input type="text" value={form.address_moo} onChange={e => set('address_moo', e.target.value)} placeholder="หมู่" maxLength={20} className={inputCls} />
-              </Field>
-              <Field label="ถนน">
-                <input type="text" value={form.address_road} onChange={e => set('address_road', e.target.value)} placeholder="ถนน" maxLength={20} className={inputCls} />
               </Field>
             </section>
 

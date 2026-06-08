@@ -154,7 +154,7 @@ export default function PosPage() {
       sb.from('users').select('id, username, full_name').order('username'),
       sb.from('user_permissions').select('user_id').eq('feature', 'frontend_pos').eq('granted', true),
       sb.from('user_permissions').select('user_id'),
-      sb.from('bundles').select('id, code, name, price, price_type, price_max, category_id, group_id, type_id').eq('is_active', true).order('code'),
+      sb.from('bundles').select('id, code, name, price, price_type, price_min, price_max, category_id, group_id, type_id').eq('is_active', true).order('code'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (sb as any).from('bundle_categories').select('id, name').eq('is_active', true).order('name'),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -222,7 +222,7 @@ export default function PosPage() {
     if (branchSplits.length > 0) return
     const branch = (userDefaultBranchId ? allBranches.find(b => b.id === userDefaultBranchId) : null) ?? selectedBranch
     if (!branch) return
-    setBranchSplits([{ branchId: branch.id, branchName: branch.name, branchCode: branch.code, sharePct: 100, amount: 0 }])
+    setBranchSplits([{ branchId: branch.id, branchName: branch.name, branchCode: branch.code, sharePct: 100, amount: Math.round(total * 10000) / 10000 }])
   }, [userDefaultBranchId, allBranches, selectedBranch]) // eslint-disable-line
 
   // Fetch bundle sub-items (with category_id) when bundles are in cart — used for per-category consult pool
@@ -431,8 +431,8 @@ export default function PosPage() {
   const sellerSet = new Set<string>()
   const agencySet = new Set<string>()
   cart.forEach(i => i.staff.forEach(s => {
-    if (s.role === 'sales') sellerSet.add(s.staffId ?? s.staffName)
-    else if (s.role === 'agency') agencySet.add(s.agencyId ?? s.staffName)
+    if (s.role === 'sales' && s.sharePct > 0) sellerSet.add(s.staffId ?? s.staffName)
+    else if (s.role === 'agency' && s.sharePct > 0) agencySet.add(s.agencyId ?? s.staffName)
   }))
   const salesCount = sellerSet.size > 0 ? sellerSet.size : (cart.length > 0 && txSellerId ? 1 : 0)
   const agencyCount = agencySet.size
@@ -771,7 +771,7 @@ export default function PosPage() {
     setCart([]); setDiscountInput(''); setDiscountMode('amount'); setNotes('')
     setSelectedMember(null); setConsultEntries([]); setPaymentLines([]); setSavedTx(null)
     const revBranch = (userDefaultBranchId ? allBranches.find(b => b.id === userDefaultBranchId) : null) ?? selectedBranch
-    if (revBranch) setBranchSplits([{ branchId: revBranch.id, branchName: revBranch.name, branchCode: revBranch.code, sharePct: 100, amount: 0 }])
+    if (revBranch) setBranchSplits([{ branchId: revBranch.id, branchName: revBranch.name, branchCode: revBranch.code, sharePct: 100, amount: Math.round(total * 10000) / 10000 }])
     setSalesAssignment({})
   }
 
@@ -1066,6 +1066,8 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
     if (isOpen) {
       p = parseFloat(price) || 0
       if (p <= 0) { setErr('กรุณากรอกราคา'); return }
+      const min = (sku as unknown as { price_min: number | null }).price_min
+      if (min != null && p < min) { setErr(`ราคาต้องไม่ต่ำกว่า ฿${min.toLocaleString()}`); return }
       const max = sku.price_max
       if (max && max > 0 && p > max) { setErr(`ราคาต้องไม่เกิน ฿${max.toLocaleString('th-TH')}`); return }
     }

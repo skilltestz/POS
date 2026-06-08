@@ -100,6 +100,7 @@ export default function PaymentModal({ total, lines, channels, complimentaryType
       const idx = prev.findIndex(l =>
         !l.isComplimentary &&
         l.channelType === line.channelType &&
+        l.channelId === line.channelId &&
         (l.subType ?? '') === (line.subType ?? '')
       )
       if (idx >= 0) return prev.map((l, i) => i === idx ? { ...l, amount: l.amount + amount } : l)

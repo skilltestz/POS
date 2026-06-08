@@ -46,7 +46,7 @@ function calcPool(
   const groupId = doctor?.doctorGroupId ?? null
   const groupDefault = defaults.find(g => g.id === groupId) ?? null
 
-  return consultItems.reduce((sum, item) => {
+  let pool = consultItems.reduce((sum, item) => {
     const specific = (groupId && item.categoryId)
       ? rates.find(r => r.doctor_group_id === groupId && r.category_id === item.categoryId)
       : null
@@ -60,6 +60,13 @@ function calcPool(
 
     return round4(sum + item.netAmount * rate)
   }, 0)
+
+  // Fallback: if no category rates are configured (pool=0), use net total of transaction
+  if (pool <= 0) {
+    pool = consultItems.reduce((sum, item) => sum + (item.netAmount ?? 0), 0)
+  }
+
+  return pool
 }
 
 export default function ConsultModal({

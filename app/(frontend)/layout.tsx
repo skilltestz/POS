@@ -136,22 +136,32 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="space-y-1 p-4">
-          {navItems.map(({ href, label, icon: Icon }) => (
-            <Link
-              key={href}
-              href={href}
-              onClick={() => setSidebarOpen(false)}
-              className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors"
-            >
-              <Icon size={18} />
-              <span className="text-sm font-medium flex-1">{label}</span>
-              {href === '/frontend/job-orders' && pendingJoCount > 0 && (
-                <span className="bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 leading-none">
-                  {pendingJoCount}
-                </span>
-              )}
-            </Link>
-          ))}
+          {navItems.map(({ href, label, icon: Icon }) => {
+            const isActive = href === '/frontend'
+              ? pathname === '/frontend'
+              : pathname.startsWith(href)
+            return (
+              <Link
+                key={href}
+                href={href}
+                onClick={() => setSidebarOpen(false)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors ${
+                  isActive
+                    ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                    : 'text-gray-700 hover:bg-indigo-50 hover:text-indigo-700'
+                }`}
+              >
+                <Icon size={18} />
+                <span className="text-sm font-medium flex-1">{label}</span>
+                {href === '/frontend/job-orders' && pendingJoCount > 0 && (
+                  <span className="bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1 leading-none">
+                    {pendingJoCount}
+                  </span>
+                )}
+              </Link>
+            )
+          })}
         </nav>
 
         <div className="absolute bottom-0 w-full border-t p-4 space-y-2">

@@ -104,7 +104,7 @@ function ServiceGroup({ rows, selected, onToggle, onQtyChange }: {
           </p>
           <p className="text-xs text-gray-400">
             คงเหลือ <span className="font-semibold text-gray-700">{avail} {r.unit ?? 'ครั้ง'}</span>
-            {' '}• ฿{fmt(r.unit_value)}/ครั้ง
+            {' '}• ฿{fmt(r.unit_value)}/{r.unit ?? 'ครั้ง'}
           </p>
         </div>
         {isSel && (
@@ -120,11 +120,12 @@ function ServiceGroup({ rows, selected, onToggle, onQtyChange }: {
               value={qty}
               min={1}
               max={avail}
-              className="w-9 text-center text-sm font-bold text-gray-900 border border-gray-200 rounded bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="w-16 py-1 text-center text-sm font-bold text-gray-900 border border-gray-200 rounded bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500"
               onChange={e => {
                 const v = parseInt(e.target.value)
                 if (!isNaN(v) && v >= 1 && v <= avail) onQtyChange(r.id, v)
               }}
+              onFocus={e => e.currentTarget.select()}
               onDoubleClick={e => (e.target as HTMLInputElement).select()}
               onClick={e => (e.target as HTMLInputElement).select()}
             />
@@ -370,6 +371,10 @@ function JobOrdersPageInner() {
   const handleCreate = async () => {
     if (creating) return
     if (!selectedMember || !selectedBranchId || Object.keys(selectedItems).length === 0) return
+    if (selectedDoctors.length === 0 && selectedTherapists.length === 0) {
+      setCreateError('ต้องเลือกแพทย์ หรือผู้ช่วยแพทย์ อย่างน้อย 1 คน')
+      return
+    }
     setCreating(true)
     setCreateError('')
     try {
@@ -622,7 +627,7 @@ function JobOrdersPageInner() {
                   <AlertTriangle size={14} />{createError}
                 </div>
               )}
-              <button onClick={handleCreate} disabled={creating || !selectedBranchId}
+              <button onClick={handleCreate} disabled={creating || !selectedBranchId || Object.keys(selectedItems).length === 0}
                 className="w-full rounded-xl bg-violet-600 py-3 font-bold text-white hover:bg-violet-700 disabled:opacity-40 transition-colors">
                 {creating ? 'กำลังสร้าง...' : `สร้าง Job Order (${selectedCount} บริการ)`}
               </button>
@@ -706,7 +711,7 @@ function JobOrdersPageInner() {
                       <div key={item.id} className="flex items-center gap-2 text-sm">
                         <span className="w-5 h-5 bg-violet-100 text-violet-700 rounded text-xs font-bold flex items-center justify-center flex-shrink-0">{item.qty_used}</span>
                         <span className="text-gray-800 flex-1">{sku?.display_name ?? sku?.name ?? '—'}</span>
-                        <span className="text-xs text-gray-400">฿{fmt(item.service_balance?.unit_value ?? 0)}/ครั้ง</span>
+                        <span className="text-xs text-gray-400">฿{fmt(item.service_balance?.unit_value ?? 0)}/{sku?.unit ?? 'ครั้ง'}</span>
                       </div>
                     )
                   })}
