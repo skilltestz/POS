@@ -442,7 +442,9 @@ export default function PosPage() {
     if (s.role === 'sales' && s.sharePct > 0) sellerSet.add(s.staffId ?? s.staffName)
     else if (s.role === 'agency' && s.sharePct > 0) agencySet.add(s.agencyId ?? s.staffName)
   }))
-  const salesCount = sellerSet.size > 0 ? sellerSet.size : (cart.length > 0 && txSellerId ? 1 : 0)
+  // Fallback to "1" only when assignment was never explicitly set (modal never opened).
+  // If user opened modal and removed all sellers, salesAssignment has keys → skip fallback.
+  const salesCount = sellerSet.size > 0 ? sellerSet.size : (cart.length > 0 && txSellerId && Object.keys(salesAssignment).length === 0 ? 1 : 0)
   const agencyCount = agencySet.size
 
   // Per-item { categoryId, netAmount } for ConsultModal pool calculation.
