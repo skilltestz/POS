@@ -8,7 +8,7 @@ import {
   UserCircle, ChevronDown, ChevronRight,
   LayoutGrid, BarChart2, GitBranch, Package,
   Boxes, Users, LogOut, Menu,
-  ClipboardCheck, SlidersHorizontal,
+  ClipboardCheck, SlidersHorizontal, Upload,
 } from 'lucide-react'
 import {
   loadUserPermissions, can, canAccessBackend, BACKEND_FEATURES,
@@ -135,6 +135,15 @@ function buildProductNav(perms: Set<AnyFeature>): NavSection[] {
   }
 
   return sections
+}
+
+function buildImportNav(perms: Set<AnyFeature>): NavSection[] {
+  if (!can(perms, BACKEND_FEATURES.IMPORT)) return []
+  const items: NavLeaf[] = []
+  if (can(perms, BACKEND_FEATURES.IMPORT_HN)) items.push({ label: 'Import HN', href: '/backend/import/hn' })
+  if (can(perms, BACKEND_FEATURES.IMPORT_SERVICE)) items.push({ label: 'Import Service Type', href: '/backend/import/service-type' })
+  if (items.length === 0) return []
+  return [{ label: 'Import', icon: Upload, groups: [{ label: 'นำเข้าข้อมูล', items }] }]
 }
 
 function ExpandableSection({ section, pathname }: { section: NavSection; pathname: string }) {
@@ -316,6 +325,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
 
   const reportSections = perms ? buildReportNav(perms) : []
   const sections = perms ? buildProductNav(perms) : []
+  const importSections = perms ? buildImportNav(perms) : []
 
   const staticLinks = perms ? [
     { href: '/backend', label: 'ภาพรวม', icon: LayoutGrid },
@@ -383,6 +393,17 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
               <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">สินค้า &amp; บริการ</p>
             </div>
             {sections.map(section => (
+              <ExpandableSection key={section.label} section={section} pathname={pathname} />
+            ))}
+          </>
+        )}
+
+        {importSections.length > 0 && (
+          <>
+            <div className="pt-2 pb-1">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">นำเข้าข้อมูล</p>
+            </div>
+            {importSections.map(section => (
               <ExpandableSection key={section.label} section={section} pathname={pathname} />
             ))}
           </>

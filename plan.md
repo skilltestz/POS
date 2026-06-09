@@ -1,566 +1,485 @@
-# Plan
+# Plan — Import System + DOB + Transaction History + Storage Data
 
-## Execution Order (2026-06-09)
+> **อ่านก่อนเริ่ม**: ทำตามลำดับ phase เป๊ะ. แต่ละ phase จบด้วย `npm run build` (ต้องผ่าน) + verify บน browser ก่อนไป phase ถัดไป. ห้าม commit จนกว่า user ยืนยัน. ทุก DB op (load/save fail) ต้องเรียก `useAlert().handleDbError(error, 'context')`. ห้าม mutate state — ใช้ spread.
+>
+> **กฎสีตัวอักษร (บังคับทุก component ใหม่)**: ทุก `<input>` / `<select>` / `<textarea>` / text ที่ user กรอกหรือแก้ไข ต้องเป็น **สีดำ `text-gray-900`** — ห้ามปล่อยสีจาง/ขาว/default. ใช้ `inputCls`/`selectCls` จาก `lib/member-form-shared.tsx` (มี text-gray-900 แล้ว) หรือใส่ `text-gray-900` เองทุกครั้ง.
 
-### Wave 1 — ทำคู่ขนาน (ไฟล์ไม่ทับกัน)
-| Phase | งาน | ไฟล์ | สถานะ |
-|---|---|---|---|
-| 1 | Address reorder | members/new/page.tsx | ✅ b2c1c92 |
-| 3 | Sidebar highlight | layout.tsx | ✅ b2c1c92 |
-| 15 | Job-order UX + unit + validate | job-orders/page.tsx | ✅ b2c1c92 |
-| 2 | Payment merge fix | pos/components/PaymentModal.tsx | ✅ b2c1c92 |
-| 13 | Consult %↔฿ fix | pos/components/ConsultModal.tsx | ✅ b2c1c92 |
-| 14→9→12 | Badge/Bundle/Branch (pos group) | pos/page.tsx + BranchModal + pos-types | ✅ b2c1c92 |
-
-### Wave 2 — หลัง Wave 1 ผ่าน (shared lib — ต้องเดี่ยว+verify edit form)
-| Phase | งาน | ไฟล์ | สถานะ |
-|---|---|---|---|
-| 4 | DOB dropdown | members/new + lib/member-form-shared | ✅ cf226ec |
-| 5 | สัญชาติ sort+default | members/new + lib/member-form-shared | ✅ cf226ec |
-| 6 | Phone strip-0 | lib/member-form-shared | ✅ cf226ec |
-
-### Wave 3 — DB migration (code+data พร้อมกัน)
-| Phase | งาน | ไฟล์ | สถานะ |
-|---|---|---|---|
-| 16 | OPD filter + receipt→purchase | opd/page.tsx + migration | ✅ 41f92c3 |
-
-### Wave 4 — เสี่ยงสุด ทำเดี่ยว ท้ายสุด
-| Phase | งาน | ไฟล์ | สถานะ |
-|---|---|---|---|
-| 7 | POS default หมวด=บริการ | pos/page.tsx | ✅ |
-| 11 | Modal numeric select-all (onFocus) | 3 modals | ✅ |
-| 12 | BranchModal % → ฿ แสดง 0 | BranchModal.tsx | ✅ |
-| 10 | ตัด spinner + hold +/- | pos inputs | ✅ 41f92c3 |
-| 8 | Open-price lineId refactor | cart core ทั้งระบบ | ✅ bb2a8f3 |
-
----
-
-## Phase 1 — แก้ลำดับ Field ที่อยู่ (members/new)
-
-**File**: `app/(frontend)/frontend/members/new/page.tsx`
-**Section**: `{/* ที่อยู่ */}` (บรรทัด ~500–603)
-
-ปัจจุบัน JSX เรียง: จังหวัด → อำเภอ → ตำบล → รหัสไปรษณีย์ → บ้านเลขที่ → ซอย → หมู่ → ถนน
-
-ต้องการเรียงใหม่: บ้านเลขที่ → ซอย/ตรอก → หมู่ → ถนน → จังหวัด → อำเภอ/เขต → ตำบล/แขวง → รหัสไปรษณีย์
-
-### Steps
-1. ย้าย JSX block 4 ตัว (`บ้านเลขที่`, `ซอย/ตรอก`, `หมู่`, `ถนน` — บรรทัด ~591–602) ขึ้นไปไว้ก่อน `<Field label="จังหวัด">` (บรรทัด ~504)
-2. ลำดับใหม่ในหน้า: บ้านเลขที่, ซอย, หมู่, ถนน, จังหวัด, อำเภอ, ตำบล, รหัสไปรษณีย์
-3. **ห้ามแตะ** handler/state: `handleProvinceChange`, `handleAmphoeDropdownChange`, `handleTambonDropdownChange`, `handleZipChange`, `handleZipFocus`, picker logic
-4. การ Suggest อำเภอ/เขต/ตำบล จาก zip ทำงานอยู่แล้ว (zip picker + handleTambonSelect) — ย้าย field อย่างเดียว ไม่กระทบ
-
-### Validate
-- `npm run build`
-- เปิดหน้า /frontend/members/new ดูลำดับ field ใหม่
-- ทดสอบ: เลือกจังหวัด → อำเภอ → ตำบล ยัง cascade ถูก
-- ทดสอบ: กรอก zip 5 หลัก → picker เด้ง suggest อำเภอ/ตำบล
-
----
-
-## Phase 2 — แก้บัค Payment Channel merge ทับกัน (POS)
-
-**File**: `app/(frontend)/frontend/pos/components/PaymentModal.tsx`
-**Function**: `addLine()` (บรรทัด ~99–107)
-
-### Root cause
-Merge logic match แค่ `channelType` + `subType`:
-```ts
-const idx = prev.findIndex(l =>
-  !l.isComplimentary &&
-  l.channelType === line.channelType &&
-  (l.subType ?? '') === (line.subType ?? '')
-)
+## ลำดับทำ (Execution Order)
 ```
-SCB กับ KBANK เป็น `channelType === 'credit'` เหมือนกัน และ sub type ชื่อเดียวกัน ("รูดเต็มจำนวน") → match กัน → ยอดถูก merge ทับ แสดงผิดเป็น "SCB 6,000"
+Phase A (Task2)  DOB dropdown เดือน          [เล็ก, shared lib]
+Phase B (Task1.3) field บังคับ members/new   [members/new]
+Phase C (Task3)  Transaction History         [customers/page.tsx]
+Phase D (Task4)  Storage Data                [migration + customers/page.tsx]
+Phase E (Task1)  Import System               [permission+nav+2 หน้าใหม่]  ← ใหญ่สุด ท้ายสุด
+```
+DB target ทุก migration = **Supabase project Training `zyvcxjtdzunswefdzfvh`** (ใช้ MCP `apply_migration`)
 
-### Fix
-เพิ่ม `channelId` เข้า match key ด้วย — บรรทัดต่าง channel ห้าม merge:
+## Reference — ข้อมูลจริงจาก codebase (ห้ามเดา)
+- **unique_code gen** (`lib/sku-helpers.ts`): `generateCategoryCode`=CSV{n}, `generateGroupCode`=GSV{n}, `generateTypeCode`=TSV{n} (service kind); `generateSkuInternalId`=SV{n} (field `internal_id`). ทุกตัว = `SELECT max LIKE prefix% +1` → **ต้อง await ทีละตัว (sequential)** ตอน bulk สร้างหลายอัน ไม่งั้นได้ code ซ้ำ
+- **member running no** (`members/new/page.tsx:76-86`): `generateMemberCode(supabase, branchCode)` → prefix `CU{branchCode}{yy}{mm}{dd}` + RPC `next_doc_no({p_key, p_table:'members', p_col:'member_code'})` + pad 5 หลัก
+- **sku insert fields** (`skus/[kind]/new/page.tsx:144`): service_id, sku_kind, internal_id, category_id, group_id, type_id, name, display_name, unit, price_type('fixed'|'open'), price, price_max, is_active, is_visible
+- **group insert** (`skus/[kind]/groups/page.tsx:49`): {name, kind:'service', category_id, unique_code, is_active, sort_order}; type insert คล้ายกันแต่ใช้ group_id
+- **job_order_item_tasks**: staff_id, staff_role('doctor'|'therapist'), job_order_item_id, task_id
+- **job_order_therapists**: therapist_id (therapist เท่านั้น)
+- **job_order_items**: qty_used, sku_name, sku_id, service_balance_id, category_name/group_name/type_name, unit_value
+- **job_orders**: member_id, status('pending'|'confirmed'|'cancelled'|'finish'), job_order_no, created_at, doctor_id, transaction_id
+- **opd_visits**: opd_id, member_id, visit_purpose, status('active'|'void'), created_at
+- **opd_visit_purposes**: opd_visit_id, purpose ('consult'|'joborder'|'purchase' หลัง Phase16)
+- **opd_visit_transactions**: opd_visit_id, transaction_id; **opd_visit_job_orders**: opd_visit_id, job_order_id
+- **transactions**: member_id, status('confirmed'|...), receipt_no, created_at, total; **transaction_items**: transaction_id, display_name, sku_name, qty, unit
+
+---
+
+# Phase A — Task 2: DOB dropdown เดือน (ชื่อเดือนล้วน)
+
+### A1. `lib/member-form-shared.tsx:44-57`
+แก้ `MONTHS` label ตัดเลขนำหน้า (value คงเดิม):
 ```ts
-const idx = prev.findIndex(l =>
-  !l.isComplimentary &&
-  l.channelType === line.channelType &&
-  l.channelId === line.channelId &&
-  (l.subType ?? '') === (line.subType ?? '')
-)
+export const MONTHS = [
+  { value: 1, label: 'มกราคม' }, { value: 2, label: 'กุมภาพันธ์' },
+  { value: 3, label: 'มีนาคม' }, { value: 4, label: 'เมษายน' },
+  { value: 5, label: 'พฤษภาคม' }, { value: 6, label: 'มิถุนายน' },
+  { value: 7, label: 'กรกฎาคม' }, { value: 8, label: 'สิงหาคม' },
+  { value: 9, label: 'กันยายน' }, { value: 10, label: 'ตุลาคม' },
+  { value: 11, label: 'พฤศจิกายน' }, { value: 12, label: 'ธันวาคม' },
+] as const
+```
+- `buildDOB` (บรรทัด 107) pad `01-12` + `yyyy-mm-dd` อยู่แล้ว — **ห้ามแตะ**
+
+### A2. edit form `customers/page.tsx:538-546`
+แก้ input เดือน (`<input type="number">`) → `<select>` ให้ตรง new form:
+- import `MONTHS` เพิ่มในบรรทัด import (บรรทัด 15-29)
+- แทน `<input ... value={form.dob_month} ...>` ด้วย:
+```tsx
+<select value={form.dob_month} onChange={e => set('dob_month', e.target.value)} className={`${selectCls} w-40`}>
+  <option value="">— เดือน —</option>
+  {MONTHS.map(m => <option key={m.value} value={String(m.value)}>{m.label}</option>)}
+</select>
+```
+- ปี edit form (บรรทัด 544) `max={2100}` → `max={new Date().getFullYear()}` (สอดคล้อง new form)
+
+### A3. Validate
+- `npm run build`
+- new form + edit form: dropdown เดือนเห็นชื่อไทยล้วน (ไม่มีเลข), submit → DB `date_of_birth = 1990-03-15`
+- edit HN เดิมที่มี DOB → เปิดมาเดือน pre-select ถูก
+
+---
+
+# Phase B — Task 1.3: field บังคับกรอก members/new
+
+### B1. `lib/member-form-shared.tsx` — เพิ่มปุ่ม shortcut ใน TagInput
+แก้ `TagInput` (บรรทัด 129) เพิ่ม optional prop `quickAdd?: string[]` แสดงเป็นปุ่มเติม tag เร็ว:
+```tsx
+export function TagInput({ tags, onChange, placeholder, quickAdd }: {
+  tags: string[]; onChange: (t: string[]) => void; placeholder?: string; quickAdd?: string[]
+}) {
+  // ...เดิม... เพิ่มก่อน input row:
+  // {quickAdd?.length ? <div className="flex gap-1.5">{quickAdd.map(q =>
+  //   <button type="button" key={q} onClick={() => { if(!tags.includes(q)) onChange([...tags, q]) }}
+  //     className="rounded-full border border-gray-300 px-2.5 py-0.5 text-xs text-gray-600 hover:bg-gray-50">{q}</button>)}</div> : null}
+}
 ```
 
-### ทำไมไม่กระทบเคสที่ถูกอยู่แล้ว
-- **Cash ซ้ำ**: `channelId` เดียวกัน (cash ใช้ id เดียว) + subType เดียวกัน → ยัง merge รวมเป็นยอดเดียว ✓
-- **SCB sub type ต่างกัน**: channelId เดียวกัน แต่ subType ต่าง → ยังแยก 2 รายการ ✓
-- **SCB vs KBANK**: channelId ต่างกัน → แยก 2 รายการ (บัคหาย) ✓
-
-### Validate
-- `npm run build`
-- POS: Cash 1,000 + Cash 5,000 → ต้องรวมเป็น Cash 6,000 (1 รายการ)
-- POS: Credit/SCB 1,000 + Credit/KBANK 5,000 → ต้องแยก 2 รายการ
-- POS: Credit/SCB sub A + Credit/SCB sub B → ต้องแยก 2 รายการ
-
----
-
-## Order
-ทำ Phase 1 ก่อน (low risk, UI only) → build ผ่าน → Phase 2 (logic fix) → build ผ่าน → verify ทั้งคู่
-
----
-
-## Phase 3 — Sidebar active highlight (frontend layout)
-
-**File**: `app/(frontend)/layout.tsx`
-**Section**: nav map (บรรทัด ~139–153)
-
-ปัจจุบัน nav item ใช้ className คงที่ ไม่มี active state. ต้อง highlight เมนูที่อยู่หน้านั้น
-
-### Steps
-1. มี `pathname = usePathname()` อยู่แล้ว (บรรทัด 25) — reuse
-2. คำนวณ active ต่อ item:
-   - `/frontend` (แดชบอร์ด) → **exact match** (`pathname === '/frontend'`) เพราะถ้า startsWith จะ active ทุกหน้า
-   - item อื่น → `pathname.startsWith(href)`
-3. ใส่ active className: เมื่อ active → `bg-indigo-50 text-indigo-700 font-semibold`; ปกติ → `text-gray-700 hover:bg-indigo-50 hover:text-indigo-700`
-4. เพิ่ม `aria-current="page"` ตอน active
-5. เข้า /frontend ครั้งแรก = แดชบอร์ด (default route อยู่แล้ว) → highlight แดชบอร์ด
-
-### Validate
-- `npm run build`
-- กดแต่ละเมนู → แถบ highlight ตามหน้า
-- /frontend → highlight แดชบอร์ด เท่านั้น (ไม่ active ตัวอื่น)
-
----
-
-## Phase 4 — Field วัน/เดือน/ปีเกิด (members/new)
-
-**Files**:
-- `app/(frontend)/frontend/members/new/page.tsx` (field บรรทัด ~420–428)
-- `lib/member-form-shared.tsx` (`buildDOB` บรรทัด 84) — **shared กับ edit form**
-
-### Requirements
-- **วัน**: input number บังคับกรอก, รับเฉพาะ 1–31
-- **เดือน**: เปลี่ยนจาก input → **dropdown** แสดง "1 มกราคม … 12 ธันวาคม" แต่ **value = เลข** (1–12). DB เก็บเลขเหมือนเดิม → ไม่กระทบ user เดิม
-- **ปี**: บังคับกรอก, รับ 1900 – ปีปัจจุบันเท่านั้น (ไม่ใช่ 2100)
-- **คงไว้** validator วันต่อเดือน: เดือน 1,3,5,7,8,10,12 = 31; เดือน 4,6,9,11 = 30; เดือน 2 = 28/29 (leap year ตามปี)
-
-### Steps
-1. เพิ่ม const `MONTHS` (เลข+ชื่อไทยเต็ม) ใน shared lib
-2. แทน input เดือน → `<select>` map MONTHS, value=เลข, เก็บใน `dob_month` (string เลข เหมือนเดิม)
-3. input วัน: clamp 1–31, numeric only
-4. input ปี: min 1900 max = `new Date().getFullYear()`; แก้ alert เดิมที่เช็ค >2100 → เช็คช่วง 1900–ปีปัจจุบัน
-5. เพิ่ม validator วันต่อเดือน (leap year) ใน `validate()` ของ page — block submit ถ้า day เกินจำนวนวันของเดือน/ปีนั้น
-6. ทำให้ day/month/year required ใน validate()
-7. `buildDOB` รับเลขอยู่แล้ว → ไม่ต้องแก้ format
-
-### Validate
-- `npm run build`
-- เลือกเดือน dropdown → แสดงชื่อไทย, submit แล้ว DB เก็บเลข (เช็ค date_of_birth = YYYY-MM-DD)
-- กรอกวัน 31 เดือน ก.พ. → ถูก block
-- กรอกวัน 29 ก.พ. ปี non-leap → block; ปี leap → ผ่าน
-- ปี 1899 หรือเกินปีปัจจุบัน → block
-- **verify edit member form** ยังบันทึก/แสดง DOB ถูก (shared `buildDOB`)
-
----
-
-## Phase 5 — สัญชาติ: เรียง + default ตามประเภท (members/new)
-
-**Files**:
-- `app/(frontend)/frontend/members/new/page.tsx` (select บรรทัด ~447–451, set logic บรรทัด ~189–190)
-- `lib/member-form-shared.tsx` (`NATIONALITY_LIST` บรรทัด 34) — **shared**
-
-### Requirements
-- ประเภท **ต่างชาติ**: list เรียง A–Z, default `— เลือก —` (ค่าว่าง)
-- ประเภท **คนไทย**: default `Thai` (ถูกอยู่แล้ว) และ `Thai` อยู่บนสุดเสมอ
-- บัค dropdown สัญชาติ: เปิดแล้ว page scroll ลงเอง → **ตรวจสอบ** ว่าเกิดจาก scrollIntoView/focus หรือ native behavior
-
-### Steps
-1. สร้าง derived list:
-   - thai → `['Thai', ...rest A-Z]` (Thai pinned top)
-   - foreign → `[...all A-Z]` (รวม Thai เรียงปกติ) + option ว่าง `— เลือก —` ด้านบน
-2. default value: logic บรรทัด 189–190 ตั้ง `nationality = type==='thai' ? 'Thai' : ''` อยู่แล้ว — คงไว้ ตรวจให้ตรง requirement
-3. render option จาก derived list ตาม `nationality_type`
-4. บัค scroll: ตรวจ `fieldRefs`/`scrollIntoView` ที่ผูกกับ nationality (บรรทัด 448) + validation focus logic (บรรทัด ~296). ถ้าเป็น native select ที่ list ยาว = ไม่ใช่บัค; ถ้าเกิดจาก code scroll → แก้
-
-### Validate
-- `npm run build`
-- เลือกต่างชาติ → default `— เลือก —`, list เรียง A–Z
-- เลือกคนไทย → default Thai, Thai บนสุด
-- เปิด dropdown → page ไม่ scroll เอง
-
----
-
-## Phase 6 — เบอร์โทร: allow 0 ตอนพิมพ์ / strip ตอนบันทึก + max length ต่อ country
-
-**File**: `lib/member-form-shared.tsx` (`sanitizePhone` บรรทัด 63, `buildPhone` บรรทัด 79, `PhoneInput` บรรทัด 150) — **shared กับ edit form**
-
-### Requirements
-- พิมพ์ได้เฉพาะตัวเลข (ไม่มีขีด)
-- User พิมพ์ 0 นำหน้าได้ตอนกรอก → **ตัด 0 ตอนบันทึก** เก็บ DB เป็น `+66831923333`
-- `+66`: บังคับกรอก, สูงสุด 10 หลัก (รวม 0 ที่พิมพ์)
-- country code อื่น: สูงสุด 20 หลัก
-- ปัจจุบัน `sanitizePhone` ตัด 0 ทันทีตอนพิมพ์ (strip0) → **ต้องเปลี่ยน** ให้ตัดตอน save เท่านั้น
-
-### Steps
-1. แก้ `sanitizePhone`: เก็บเฉพาะ digits, **ไม่ตัด 0** ตอนพิมพ์ (ลบ logic strip0 ออกจากตรงนี้)
-2. ย้าย strip-0 ไป `buildPhone`: ถ้า country.strip0 และ number ขึ้นต้น 0 → ตัด 0 ก่อนต่อ countryCode
-3. `PhoneInput` maxLength แบบ dynamic: `+66` → 10, อื่น → 20 (แทน maxLength คงที่ 15)
-4. คง `inputMode="numeric"` + digits-only
-5. **ความเสี่ยง**: `parsePhoneField` (load จาก DB) เก็บค่าไม่มี 0 อยู่แล้ว → แสดงผลปกติ ไม่กระทบ
-
-### Validate
-- `npm run build`
-- +66 พิมพ์ `0831923333` → field แสดง `0831923333`, บันทึก DB = `+66831923333`
-- +66 พิมพ์เกิน 10 หลัก → block ที่ maxLength
-- +1 พิมพ์ได้ถึง 20 หลัก, ไม่ตัด 0
-- พิมพ์ตัวอักษร/ขีด → ไม่เข้า
-- **verify edit member form** load เบอร์เดิมแสดงถูก + บันทึกซ้ำได้
-
----
-
-## Updated Order
-1. Phase 1 (address reorder) — UI only
-2. Phase 2 (payment merge fix) — POS logic
-3. Phase 3 (sidebar highlight) — layout
-4. Phase 4 (DOB) — page + shared lib
-5. Phase 5 (nationality) — page + shared lib
-6. Phase 6 (phone) — shared lib
-
-แต่ละ Phase: build ผ่านก่อน → ถัดไป. Phase 4–6 แตะ shared lib → **verify edit member form ทุกครั้ง**. ทำ Phase 1–3 ก่อน (ไม่แตะ shared, risk ต่ำ) แล้วค่อย 4–6
-
----
-
-# POS Phases (frontend/pos/page.tsx + components)
-
-## Phase 7 — Default หมวด = บริการ (Service) ตอนเข้า POS
-
-**File**: `app/(frontend)/frontend/pos/page.tsx` (บรรทัด 83 `kindFilter` init)
-
-ปัจจุบัน `useState<KindFilter | null>(null)` → ไม่เลือกหมวดตอนเข้า
-
-### Steps
-1. หา handler ที่ set kindFilter (เช่น `selectKind(k)` บรรทัด ~273) ดู side-effect (filter groups/types)
-2. เข้า POS ครั้งแรก → default เลือก `'service'` พร้อม trigger filter เหมือนกดเอง (เรียก selectKind('service') ใน useEffect mount หรือ init state + run filter)
-3. ตรวจ list บริการแสดงทันที
-
-### Validate
-- `npm run build`; เข้า POS → หมวด บริการ active + แสดงรายการบริการเลย
-
----
-
-## Phase 8 — บัค Open Price cart รวมผิด (แยกบรรทัดตามราคา)
-
-**File**: `app/(frontend)/frontend/pos/page.tsx` (`addToCart` บรรทัด 313–318 + ระบบ cart key)
-
-### Root cause
-`addToCart` merge ด้วย `sku.id` อย่างเดียว (บรรทัด 315). Open price คนละราคา (75,000 / 65,000) sku.id เดียวกัน → merge รวม qty → ผิด
-
-### ⚠️ ความเสี่ยงสูง — cart ทั้งระบบ key ด้วย `sku.id`
-`removeFromCart`, `updateQty`, `updatePrice` (320–325), staff assignment (`salesAssignment[item.sku.id]`, `byItem[item.sku.id]`), save flow (`flatRows` ใช้ `item.sku.id` เป็น `cartSkuId`), `SalesAgencyModal` (`result[item.sku.id]`, `activeItem`) — ถ้าให้ sku.id ซ้ำหลายบรรทัด ฟังก์ชันพวกนี้จะ update ผิดบรรทัด
-
-### Approach — เพิ่ม `lineId` ต่อ cart line
-1. เพิ่ม field `lineId: string` (random) ใน `CartItem` (pos-types.ts)
-2. `addToCart`: merge logic
-   - **fixed price**: merge by `sku.id` (เหมือนเดิม) — ราคา/หน่วยตรงกัน + ตามเดิม
-   - **open price**: merge เฉพาะเมื่อ `sku.id` + `unitPrice` ตรงกัน; ถ้าราคาต่าง → **บรรทัดใหม่**
-3. เปลี่ยน `removeFromCart`/`updateQty`/`updatePrice`/`openEditModal` ให้ key ด้วย `lineId` แทน `sku.id`
-4. Staff/Sales/Branch/Consult assignment + save flow: เปลี่ยน key จาก `sku.id` → `lineId` ให้ครบทุกจุด (grep `sku.id` ใน page.tsx + SalesAgencyModal)
-5. ตรวจ save (`transaction_items`) แยก 2 row ถูก
-
-### Validate
-- `npm run build`
-- Service open: คีย์ 75,000 qty1 + 65,000 qty1 → **2 บรรทัดแยก**
-- Service open ราคาเท่ากัน 2 ครั้ง → รวม qty (1 บรรทัด)
-- Service/product fixed price ซ้ำ → รวม qty เหมือนเดิม
-- assign sales/staff/consult แต่ละบรรทัดถูก → save ถูก
-
----
-
-## Phase 9 — Bundle Open Price ไม่บังคับ min
-
-**Files**:
-- `app/(frontend)/frontend/pos/pos-types.ts` (`BundleRaw` บรรทัด 16, `bundleToSkuRow` บรรทัด 28)
-- `app/(frontend)/frontend/pos/page.tsx` (bundle query บรรทัด 157, `BundleDetailModal.handleAdd` บรรทัด 1063–1072)
-
-### Root cause
-`bundles` มี column `price_min` (ใช้ที่ backend/bundle) แต่ POS query ไม่ดึง + `BundleDetailModal` เช็คแค่ max (บรรทัด 1069–1070) ไม่เช็ค min. default price = bundleSum (69,900) ไม่ผูก min 65,000
-
-### Steps
-1. เพิ่ม `price_min: number | null` ใน `BundleRaw`
-2. query บรรทัด 157: เพิ่ม `price_min`
-3. `bundleToSkuRow`: map `price_min` (เพิ่ม field ใน SkuRow). ปลอดภัย: เพิ่ม `price_min` ใน SkuRow type
-4. `BundleDetailModal.handleAdd`: เพิ่มเช็ค `p < min` (min = sku.price_min ?? 0) → error `ราคาต้องอยู่ในช่วง ฿min–฿max`
-5. default price คงเป็น bundleSum ได้ แต่ถ้า < min → clamp/เตือน
-
-### Validate
-- `npm run build`
-- BDL002 (min 65,000 max 75,000): กรอก 64,000 → block; 69,900 → ผ่าน; 76,000 → block
-
----
-
-## Phase 10 — ตัดลูกศร number spinner + กดค้าง +/- ได้
-
-**Files**: `app/(frontend)/frontend/pos/page.tsx` (priceModal qty/price input ~848, cart qty +/-) + BundleDetailModal qty/price input
-
-### Steps
-1. ซ่อน spinner: เพิ่ม CSS `appearance-none` + `[&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [&::-moz-appearance:textfield]` กับทุก number input ของ บริการ/สินค้า/จำนวน/Bundle (priceModal + BundleDetailModal + cart line)
-2. ปุ่ม + / - : เพิ่ม **hold-to-repeat** — `onMouseDown`/`onTouchStart` เริ่ม `setInterval` เพิ่ม/ลดต่อเนื่อง, `onMouseUp`/`onMouseLeave`/`onTouchEnd` clear. ทำเป็น helper/hook reuse
-3. คง click เดี่ยว +1/-1
-
-### Validate
-- `npm run build`; number field ไม่มีลูกศร; กดค้าง + → เพิ่มต่อเนื่อง; ปล่อย → หยุด
-
----
-
-## Phase 11 — Modal numeric fields: select-all on click, ว่างได้, block submit ถ้าว่าง
-
-**Files**: `BranchModal.tsx`, `SalesAgencyModal.tsx`, `ConsultModal.tsx` (input pct/amount)
-
-### Steps
-1. ทุก numeric input ใน 3 modal: `onFocus={e => e.currentTarget.select()}` (คลุมดำทุกครั้งที่คลิก) — บางที่มีแล้ว (price modal บรรทัด 848) ทำให้ครบ
-2. อนุญาตค่าว่าง: input value เก็บ string ว่างได้ ไม่ force 0 ทันที
-3. ปุ่ม Submit/ยืนยัน: disabled หรือ block ถ้ามี field ว่าง/ไม่ครบ (เช่น sharePct ว่าง) — เพิ่ม validation ก่อน onChange apply
-4. คง logic รวม % / บาท เดิม
-
-### Validate
-- `npm run build`; คลิก field → คลุมดำ; ลบเป็นว่างได้; ว่างแล้วกดยืนยันไม่ได้
-
----
-
-## Phase 12 — ปุ่ม "สาขา": แปลง % → บาท (ตอนนี้แสดง 0)
-
-**File**: `BranchModal.tsx` line 30
-
-### Root cause — ยืนยันแล้ว (2026-06-09)
-`localSplits` init ตรงจาก `splits` prop (line 30): `useState<BranchSplit[]>(splits)` — ถ้า seed มี `amount=0` (stale total ตอน page load) → สลับ ฿ เห็น 0
-
-เหตุที่ "เพิ่มสาขา" แล้วถูก: `addBranch()` → `redistribute()` → recompute จาก `total` ปัจจุบัน (line 43–46)
-
-### Fix
-เปลี่ยน init ใน BranchModal.tsx line 30 — recompute amount จาก `total` ปัจจุบันทุกครั้งที่ modal เปิด:
+### B2. `members/new/page.tsx` — field required + validate
+- **โรคประจำตัว** (บรรทัด 636): `<Field label="โรคประจำตัว" required>` + `<TagInput ... quickAdd={['ไม่มี']} />`
+- **แพ้ยา/อาหาร** (บรรทัด 639): `<Field label="แพ้ยา/อาหาร" required>` + `<TagInput ... quickAdd={['ปฏิเสธการแพ้']} />`
+- **เบอร์โทรหลัก** (บรรทัด 487): `<Field label="เบอร์โทรหลัก" required>`
+- **DOB** (บรรทัด 445): `<Field label="วัน/เดือน/ปีเกิด (ค.ศ.)" required>` + ลบ/แก้ caption บรรทัด 456 ("ไม่บังคับ") → "กรอกเป็น ค.ศ. เช่น 15 / มีนาคม / 1990"
+- **validate()** (บรรทัด 198-240) เพิ่ม:
 ```ts
-// เดิม
-const [localSplits, setLocalSplits] = useState<BranchSplit[]>(splits)
-
-// แก้เป็น
-const [localSplits, setLocalSplits] = useState<BranchSplit[]>(() =>
-  total > 0
-    ? splits.map(s => ({ ...s, amount: round4(total * s.sharePct / 100) }))
-    : splits
-)
+if (!form.phone_main.number.trim()) { msgs.push('กรุณากรอกเบอร์โทรหลัก'); fields.push(null) }
+if (!form.dob_day || !form.dob_month || !form.dob_year) { msgs.push('กรุณากรอกวันเกิดให้ครบ'); fields.push(null) }
+if (form.medical_conditions.length === 0) { msgs.push('กรุณาระบุโรคประจำตัว (กด"ไม่มี" ได้)'); fields.push(null) }
+if (form.allergies.length === 0) { msgs.push('กรุณาระบุการแพ้ยา/อาหาร (กด"ปฏิเสธการแพ้" ได้)'); fields.push(null) }
 ```
-ไม่ต้องแตะ page.tsx seed เลย
+- block DOB ที่กรอกไม่ครบ: logic เดิม (บรรทัด 214-237) ทำงานเมื่อมี value บางช่อง — ยังคงไว้ คู่กับ required ใหม่
 
-### Validate
+### B3. Validate
 - `npm run build`
-- เพิ่ม Botox 130 บาท → กดสาขา → สลับ % → ฿ → เห็น ฿130 ทันที (ไม่ใช่ ฿0)
-
-### หมายเหตุ: Cart Empty Validator — มีอยู่แล้ว ☑
-`disabled={cart.length === 0}` (line 1026) + `handleConfirm` guard (line 473) — ไม่ต้องเพิ่ม
+- เว้น เบอร์/DOB/โรค/แพ้ → submit block + error list + scroll
+- กด "ไม่มี"/"ปฏิเสธการแพ้" → tag เติม → ผ่าน
+- กรอกครบ → บันทึกได้ปกติ
 
 ---
 
-## Phase 13 — ปุ่ม "Consult": %↔บาท คำนวณผิด (50% = ฿0)
+# Phase C — Task 3: Transaction History ใน Profile HN
 
-**File**: `ConsultModal.tsx` (`pool` calc บรรทัด ~34–61, `updatePct` 102–106, `updateAmount` 113–115)
+**ไฟล์เดียว**: `app/(frontend)/frontend/customers/page.tsx` (เพิ่ม component + เมนู)
 
-### Root cause
-`pool = Σ(item.netAmount × category_consult_rate)`; ถ้า doctor category rate ไม่ใช่ `percent`/ไม่ตั้งค่า → rate 0 → pool 0 → 50% = ฿0. User คาดหวัง: 50% ของ transaction (10,000) = ฿5,000
+### C1. เพิ่มเมนูใน MemberActionModal
+- `ModalView` type (บรรทัด 32): `'menu' | 'profile' | 'history'`
+- ใน view menu (บรรทัด 153-162) เพิ่มปุ่มใต้ Profile (ลำดับ: Profile → **Transaction History** → Storage Data(Phase D) → Sales(POS) → OPD → Job Order → แก้ไข):
+```tsx
+<ActionButton icon={<History size={18} className="text-violet-400" />} label="Transaction History"
+  colorHover="hover:bg-violet-50 hover:border-violet-200 hover:text-violet-700"
+  onClick={() => setView('history')} />
+```
+- import `History` จาก lucide-react
+- render เมื่อ view==='history' (เพิ่ม branch หลัง profile บรรทัด 163-167): `<TransactionHistory member={member} />` ใน container scroll เดียวกัน
+- back button (บรรทัด 131) เงื่อนไข `view !== 'menu'` (ให้ history ก็มี back)
 
-### ⚠️ ต้อง clarify base
-แนวที่ตรง requirement: **เมื่อ pool=0 หรือไม่มี category rate → fallback pool = net total ของ transaction**
+### C2. Component `<TransactionHistory member>` (เพิ่มท้ายไฟล์)
+State: `tab: 'purchase'|'joborder'|'opd'` (default purchase), `from`/`to` date (default `to=today, from=today-7d`), `loading`, ผลแต่ละ tab.
 
-### Steps
-1. ปรับ `computePool`: ถ้าผลรวม rate ทำให้ pool ≤ 0 → fallback `pool = Σ item.netAmount` (net total)
-2. `updatePct`: `amount = round4(pool * n / 100)` (pool ที่ fallback แล้ว)
-3. `updateAmount`: `pct = round2(n / pool * 100)` → กรอก 5,000 บน 10,000 = 50%
-4. แสดง `50.00% · ฿5,000.00` ถูก, บันทึก amount ตามที่แสดง
+date helper:
+```ts
+const todayISO = () => new Date().toISOString().slice(0,10)
+const daysAgoISO = (n:number) => new Date(Date.now()-n*864e5).toISOString().slice(0,10)
+// default from=daysAgoISO(7), to=todayISO()
+```
 
-### Validate
+**Tab Purchase**: 
+```ts
+supabase.from('transactions')
+  .select('id, receipt_no, created_at, total, transaction_items(display_name, sku_name, qty, unit)')
+  .eq('member_id', member.id).eq('status','confirmed').not('receipt_no','is',null)
+  .gte('created_at', from+'T00:00:00').lte('created_at', to+'T23:59:59')
+  .order('created_at',{ascending:false})
+```
+แสดงต่อ receipt: Receipt No. / วันที่ (th-TH) / list รายการ (display_name×qty unit)
+
+**Tab Job Order**:
+```ts
+supabase.from('job_orders')
+  .select('id, job_order_no, created_at, doctor_id, job_order_items(sku_name, qty_used, unit_value), job_order_therapists(therapist_id), job_order_item_tasks(staff_id, staff_role)')
+  .eq('member_id', member.id).eq('status','finish')
+  .gte('created_at',...).lte('created_at',...).order('created_at',{ascending:false})
+```
++ โหลด `clinic_staff(id,name,role)` map ชื่อ
+- **นับ staff รวมต่อ JO**: distinct doctor = Set(doctor_id ถ้ามี ∪ item_tasks.staff_id where staff_role='doctor'); distinct therapist = Set(job_order_therapists.therapist_id ∪ item_tasks.staff_id where staff_role='therapist')
+- แสดง: JO No. / วันที่ / "แพทย์ N คน, ผู้ช่วยแพทย์ M คน" (+ tooltip/expand ชื่อ) / รายการบริการ (sku_name×qty_used)
+
+**Tab OPD Log**:
+```ts
+supabase.from('opd_visits')
+  .select('id, opd_id, created_at, notes, opd_visit_purposes(purpose), opd_visit_transactions(transaction_id), opd_visit_job_orders(job_order_id)')
+  .eq('member_id', member.id)
+  .gte('created_at',...).lte('created_at',...).order('created_at',{ascending:false})
+```
+- แสดง: OPD ID / วันที่ / note / purpose badges (consult/joborder/purchase)
+- **expandable**: กดกาง → fetch receipt_no ของ transaction_id + job_order_no ของ job_order_id (lazy ตอนกาง) แสดงรายละเอียด ซื้อ(Receipt No.+items) / ทำ(JO No.+services)
+- OPD ก็มี date filter เหมือนกัน
+
+UI: tab pills ด้านบน + date range (2 `<input type="date">`) + list scroll. Loading state. Empty state "ไม่มีรายการในช่วงนี้".
+
+### C3. Validate
 - `npm run build`
-- Doctor_1, Transaction 10,000: กด 50% → ฿5,000 (บันทึก 5,000)
-- กรอกบาท 5,000 → 50.00% (ไม่ใช่ 0.00%)
-- เคสที่มี category rate ตั้งค่าถูก → ยังคำนวณ pool เดิม (ไม่ regress)
-
-### Reviewer flag — ปิดแล้ว ✅ (2026-06-09)
-`pool <= 0` fallback = intentional behavior — ยืนยันโดย user:
-- Doctor ไม่ได้กำหนด Doctor Group → pool=0 → fallback pool = net total → กรอก 50% = ฿5,000 → **บันทึก 5,000 ลง DB ถูกต้อง**
-- Report อาจแสดง Doctor Group ว่าง แต่ consult amount บันทึกครบ — accepted
+- HN มี data: Purchase เห็นเฉพาะมี receipt_no; Job Order นับ staff รวมถูก (เช่น ผู้ช่วย 3 คน); OPD กางเห็น Receipt/JO
+- filter default 7 วัน; เปลี่ยนช่วงวันที่ → refetch
+- HN ไม่มี data → empty state
 
 ---
 
-## Full Order (13 phases)
-**Member/Layout (1–6)**: 1 address → 2 payment merge → 3 sidebar → 4 DOB → 5 nationality → 6 phone
-**POS (7–13)**: 7 default cat → 9 bundle min → 12 branch baht → 13 consult → 11 modal fields UX → 10 spinner/hold → 8 open-price line split (**ทำท้ายสุด, risk สูง, refactor cart key**)
+# Phase D — Task 4: Storage Data (เก็บภาพผูก HN) — greenfield
 
-แต่ละ phase: build ผ่าน + verify ก่อนไป phase ถัดไป. Phase 8 แตะ cart core → ทดสอบ save/staff/sales/branch/consult ครบ. Phase 4–6 แตะ shared lib → verify edit member form.
-
----
-
-## Phase 14 — บัค Badge เซลล์/Agency นับ 0% ผิด
-
-**File**: `app/(frontend)/frontend/pos/page.tsx` (บรรทัด 430–438)
-
-### Root cause
-`sellerSet`/`agencySet` เพิ่มสมาชิกจาก staff entry โดย **ไม่เช็ค `sharePct > 0`** (บรรทัด 434–435). เอาเซลล์ออกเหลือ Agency 100% แต่ entry เซลล์ 0% ยังถูกนับ → แสดง "1 เซลล์ 1 Agency"
-
-### Steps
-1. loop บรรทัด 433–436: เพิ่มเงื่อนไข `s.sharePct > 0` ก่อน add เข้า set
-   - sales: `if (s.role === 'sales' && s.sharePct > 0) sellerSet.add(...)`
-   - agency: `else if (s.role === 'agency' && s.sharePct > 0) agencySet.add(...)`
-2. fallback `salesCount` (บรรทัด 437): คง `txSellerId` fallback แต่ให้ผลเป็น 0 เมื่อไม่มี seller ที่ share>0 จริง (ตรวจ logic ไม่ให้ขึ้น 1 เซลล์ตอน 0%)
-
-### Validate
-- `npm run build`
-- เซลล์ 0% + Agency 100% → badge "1 Agency" เท่านั้น
-- Agency 0% + เซลล์ 100% → "1 เซลล์" เท่านั้น
-- เซลล์ + Agency มี share ทั้งคู่ → นับครบถูก
-
----
-
-## Updated Full Order (14 phases)
-**Member/Layout (1–6)** → **POS bugs ง่าย (7,9,12,13,14)** → **POS UX (11,10)** → **POS refactor (8)**
-- เริ่ม: 1,2,3 (risk ต่ำ) → 14 (badge บัคชัด) → 7,9,12,13 → 11,10 → 4,5,6 (shared lib) → 8 (cart refactor ท้ายสุด)
-- ทุก phase build + verify ก่อนไปต่อ
-
----
-
-# Job Orders Phase (frontend/job-orders/page.tsx)
-
-## Phase 15 — Job Order: qty UX + บังคับแพทย์ + unit ถูกต้อง
-
-**File**: `app/(frontend)/frontend/job-orders/page.tsx`
-
-### 15.1 List บริการคงเหลือ (มีอยู่แล้ว — verify)
-เลือกลูกค้า → `ServiceGroup` render รายการบริการคงเหลือ (บรรทัด 549–552) ทำงานอยู่. ไม่แก้ logic — verify หลังแก้ข้ออื่น
-
-### 15.2 ขยายช่องกรอก qty + คลุมดำตอนคลิก
-**Section**: `renderRow` input qty (บรรทัด 118–130)
-- `className="w-9 ..."` แคบ → ขยาย `w-16`, เพิ่ม `py-1`
-- คลุมดำ: มี `onClick`/`onDoubleClick` select() อยู่ (128–129). เพิ่ม `onFocus={e => e.currentTarget.select()}` ให้คลุมทุกครั้งที่โฟกัส
-- คง min/max/validation เดิม
-
-### 15.3 ไม่เลือกบริการ → กดสร้างไม่ได้
-- ปุ่มอยู่ใน block `selectedCount > 0` (614) → ไม่เลือกบริการปุ่มไม่โผล่อยู่แล้ว
-- เสริม guard: ปุ่ม `disabled` เพิ่ม `selectedCount === 0` (625); `handleCreate` มี early return ว่าง items (372) — คงไว้
-
-### 15.4 บังคับเลือกแพทย์ หรือ ผู้ช่วยแพทย์ ≥ 1
-ปัจจุบันกดสร้างได้แม้ไม่เลือกใคร
-- `handleCreate` (370–372) เพิ่มก่อน fetch:
-  ```ts
-  if (selectedDoctors.length === 0 && selectedTherapists.length === 0) {
-    setCreateError('ต้องเลือกแพทย์ หรือผู้ช่วยแพทย์ อย่างน้อย 1 คน')
-    return
-  }
-  ```
-- ปุ่ม (625): เพิ่ม `disabled` เมื่อ `selectedDoctors.length === 0 && selectedTherapists.length === 0`
-- error แสดงผ่าน `createError` box (620–623) อยู่แล้ว
-
-### 15.5 แก้ unit: /ครั้ง → unit จริงของ service
-Root cause: hardcode `/ครั้ง` 2 จุด
-- บรรทัด 107: `฿{fmt(r.unit_value)}/ครั้ง` → `.../{r.unit ?? 'ครั้ง'}` (`r.unit` มาจาก query แล้ว 329)
-- บรรทัด 709 (detail modal): `.../ครั้ง` → `{item.service_balance?.skus?.unit ?? 'ครั้ง'}`
-  ตรวจ query detailJO ว่าดึง `skus.unit` ไหม — ถ้าไม่ เพิ่มใน select + type; ถ้าไม่ได้ fallback 'ครั้ง'
-- ตัวอย่าง: ULT00101 unit='หน่วย' → `29.4/หน่วย` ✓
-
-### Validate
-- `npm run build`
-- เลือกลูกค้า → list บริการคงเหลือแสดง
-- คลิก qty → คลุมดำ, ช่องกว้างขึ้น
-- ไม่เลือกบริการ → ปุ่มสร้างไม่โผล่/กดไม่ได้
-- เลือกบริการ ไม่เลือกแพทย์/ผู้ช่วย → กดสร้าง → error
-- เลือกผู้ช่วยอย่างเดียว → สร้างได้
-- unit ตรง service: ULT00101 → `/หน่วย`
-
-### ความเสี่ยง
-ต่ำ — UI + validation เพิ่ม ไม่แตะ save API/cart. จุดเดียวต้องดู: detail modal (709) query มี `skus.unit` ไหม
-
----
-
-# OPD Phase (frontend/opd/page.tsx)
-
-## Phase 16 — OPD History: filter + rename receipt→purchase
-
-**File**: `app/(frontend)/frontend/opd/page.tsx`
-**DB verified** (project Training `zyvcxjtdzunswefdzfvh`):
-- `opd_visit_transactions` (opd_visit_id, transaction_id) + `opd_visit_job_orders` (opd_visit_id, job_order_id) **มีจริง + มี data + โค้ด save อยู่แล้ว** (บรรทัด 327, 339) → การ link OPD↔transaction/job_order **ทำงานแล้ว ไม่ต้องสร้างใหม่**
-- `opd_visit_purposes.purpose` ปัจจุบัน = `consult, joborder, receipt`
-- `opd_visit_invoice`, `opd_record` → **ไม่มีจริงใน public schema** (ไม่ได้ใช้งาน) — ไม่ต้องแตะ
-- job_orders.status = `finish | cancelled`; transactions.status = `confirmed | cancelled`; transactions มี `receipt_no`, `approved_at`
-
-### 16.1 ซื้อ (History) → แสดงเฉพาะ Receipt ที่อนุมัติ
-**ปัจจุบัน** (บรรทัด 285–290): query `status='confirmed'` แต่ไม่กรอง receipt_no → row ที่ยังไม่ออก receipt โผล่ (fallback แสดง invoice_no/transaction_no บรรทัด 502)
-- เพิ่ม `.not('receipt_no', 'is', null)` ใน query transactions → แสดงเฉพาะรายการที่ออก Receipt (= อนุมัติแล้ว)
-- (option) ถ้านิยาม "อนุมัติ" = `approved_at` → ใช้ `.not('approved_at','is',null)` แทน/เพิ่ม. **ยึด receipt_no IS NOT NULL** ตาม requirement
-- ลบ fallback `tx.receipt_no ?? tx.invoice_no ?? tx.transaction_no` (502) → แสดง `tx.receipt_no` ตรงๆ ได้
-
-### 16.2 ทำ (Job Order) → แสดงเฉพาะ finish
-**ปัจจุบัน** (บรรทัด 296–300): query job_orders ไม่กรอง status → cancelled โผล่ (badge บรรทัด 559)
-- เพิ่ม `.eq('status', 'finish')` ใน query job_orders
-
-### 16.3 เก็บ link DB (มีอยู่แล้ว — verify)
-- เลือก Receipt → `opd_visit_transactions.insert({opd_visit_id, transaction_id})` (327) ✓
-- เลือก JO → `opd_visit_job_orders.insert({opd_visit_id, job_order_id})` (339) ✓
-- โยงกลับได้: `opd_visit_purposes(purpose='purchase')` + join `opd_visit_transactions` → รู้ว่า OPD ซื้อ transaction ใด; `purpose='joborder'` + `opd_visit_job_orders` → รู้ JO ใด
-- **ไม่ต้องแก้** — แค่ verify insert/delete ทำงานหลัง rename
-
-### 16.4 Rename purpose `receipt` → `purchase`
-**Code** (page.tsx):
-- `PURPOSE_LABELS` (52): key `receipt` → `purchase`, label คง 'ซื้อ (อ้างอิง Receipt)'
-- badge map (111): `receipt` → `purchase`
-- `PURPOSE_KEYS` (230): `'receipt'` → `'purchase'`
-- togglePurpose / checkbox checks (484, 487): `'receipt'` → `'purchase'`
-- ทุกจุดที่ literal `'receipt'` เป็น purpose-key (grep ทั้งไฟล์)
-**Data migration** (apply_migration):
+### D1. Migration (MCP apply_migration → project `zyvcxjtdzunswefdzfvh`)
 ```sql
-update opd_visit_purposes set purpose='purchase' where purpose='receipt';
-update opd_visits set visit_purpose='purchase' where visit_purpose='receipt';
+-- table albums
+create table member_storage_albums (
+  id uuid primary key default gen_random_uuid(),
+  member_id uuid not null references members(id) on delete cascade,
+  category text not null check (category in ('pdpa','before_after','opd')),
+  name text not null,
+  created_by_username text,
+  created_at timestamptz default now()
+);
+create index idx_msa_member on member_storage_albums(member_id);
+
+-- table files
+create table member_storage_files (
+  id uuid primary key default gen_random_uuid(),
+  album_id uuid not null references member_storage_albums(id) on delete cascade,
+  member_id uuid not null references members(id) on delete cascade,
+  file_name text not null,
+  file_path text not null,
+  mime_type text,
+  size_bytes integer,
+  uploaded_by_username text,
+  created_at timestamptz default now()
+);
+create index idx_msf_album on member_storage_files(album_id);
+create index idx_msf_member on member_storage_files(member_id);
+
+-- RLS (authenticated เข้าได้ทั้งหมด — app gate ด้วย permission + filter member_id)
+alter table member_storage_albums enable row level security;
+alter table member_storage_files enable row level security;
+create policy msa_all on member_storage_albums for all to authenticated using (true) with check (true);
+create policy msf_all on member_storage_files for all to authenticated using (true) with check (true);
 ```
-- ⚠️ ลำดับ: migrate data + deploy code พร้อมกัน (ไม่งั้น badge/filter ไม่ตรง). ถ้ามี CHECK constraint บน purpose → update constraint ด้วย (ตรวจก่อน)
+- **Storage bucket** (สร้างผ่าน MCP/SQL `storage.buckets`): `member-storage`, `public=false`
+- bucket policy: authenticated insert/select/delete บน objects (storage.objects RLS, `bucket_id='member-storage'`)
+- หลัง migration: regenerate `types/database.ts` (MCP `generate_typescript_types`) เพื่อให้ table ใหม่มี type
 
-### 16.5 visit_purpose vs opd_visit_purposes (ตอบคำถาม)
-- `opd_visits.visit_purpose` = legacy **single text** เก็บ purpose แรก (denormalized mirror, บรรทัด 360–363) ใช้ badge/report เก่า
-- ตัวเชื่อม many จริง = `opd_visit_purposes` (1 visit หลาย purpose)
-- เชื่อมกันได้อยู่แล้วผ่านโค้ด sync (saveHistory 350–363). ไม่ใช่ FK — เป็น mirror. คงไว้เพื่อ backward-compat report; ถ้าจะเลิกใช้ ต้องไล่แก้ report ที่อ่าน visit_purpose ก่อน (แยก task)
+### D2. Permission `lib/permissions.ts`
+- `FRONTEND_FEATURES` (บรรทัด 35) เพิ่ม: `CUSTOMERS_STORAGE: 'frontend_customers_storage'`
+- `FEATURE_LABELS` (บรรทัด 53) เพิ่ม: `frontend_customers_storage: 'Storage Data (ภาพลูกค้า)'`
+- `FEATURE_CHILDREN` (บรรทัด 106): `frontend_customers: ['frontend_customers_edit', 'frontend_customers_storage']`
+- `FEATURE_PARENT` (บรรทัด 130): `frontend_customers_storage: 'frontend_customers'`
 
-### Validate
+### D3. ปุ่ม + Layer 2 modal `customers/page.tsx`
+- `MemberActionModal` รับ prop `perms` เพิ่ม (ส่งจาก CustomersPage บรรทัด 831)
+- ปุ่ม "Storage Data" ใน menu **ใต้ Transaction History** (gate):
+```tsx
+{can(perms, FRONTEND_FEATURES.CUSTOMERS_STORAGE) && (
+  <ActionButton icon={<FolderLock size={18} className="text-rose-400" />} label="Storage Data"
+    colorHover="hover:bg-rose-50 ..." onClick={() => setStorageOpen(true)} />
+)}
+```
+- Layer 2 = component แยก `<StorageDataModal member onClose>` overlay z-[70] (สูงกว่า action modal z-50), สี่เหลี่ยมขอบมนลอย กลางจอ
+- import `can, FRONTEND_FEATURES` มีอยู่แล้ว (บรรทัด 8); import `FolderLock` lucide
+
+### D4. Component `<StorageDataModal member>` (ไฟล์ใหม่ `app/(frontend)/frontend/customers/StorageDataModal.tsx`)
+- side tabs ซ้าย: `[{key:'pdpa',label:'PDPA'},{key:'before_after',label:'ภาพก่อน-หลัง'},{key:'opd',label:'ประวัติ OPD'}]`
+- ขวา: list อัลบั้ม (filter category=tab ปัจจุบัน) + ปุ่ม "สร้างอัลบั้ม" (prompt ชื่อ → insert `member_storage_albums`)
+- คลิกอัลบั้ม → grid ไฟล์ + ปุ่ม Upload
+- **Upload** (`<input type="file" multiple accept=".pdf,.png,.jpg,.jpeg">`):
+  - validate ต่อไฟล์: นามสกุล ∈ allow, `file.size <= 1*1024*1024` (1MB) → ถ้าเกิน/ผิด reject + alert ระบุชื่อไฟล์
+  - upload: `supabase.storage.from('member-storage').upload(\`${member.id}/${album.id}/${crypto.randomUUID()}.${ext}\`, file)`
+  - insert `member_storage_files` {album_id, member_id, file_name, file_path, mime_type, size_bytes, uploaded_by_username}
+  - upload หลายไฟล์ = loop (Promise.all ได้)
+- **แสดงไฟล์**: รูป → `supabase.storage.from('member-storage').createSignedUrl(file_path, 3600)` thumbnail; PDF → icon + ลิงก์ signed url เปิด tab
+- **ลบไฟล์**: `storage.remove([file_path])` + delete row
+- **ลบอัลบั้ม**: list file_path ทั้งหมด → `storage.remove(paths)` → delete album (cascade ลบ file rows) — handle partial fail ด้วย handleDbError
+- ทุก query `.eq('member_id', member.id)`
+
+### D5. Validate
 - `npm run build`
-- เปิด OPD → History → ซื้อ: เห็นเฉพาะรายการที่มี Receipt_no (อนุมัติ), ไม่เห็น confirmed ที่ยังไม่ออก receipt
-- ทำ: เห็นเฉพาะ JO status=finish, ไม่เห็น cancelled
-- เลือก Receipt + JO → save → query `opd_visit_transactions`/`opd_visit_job_orders` มี row ถูก
-- purpose badge/checkbox แสดง 'ซื้อ' ปกติ หลัง rename เป็น `purchase`
-- migrate แล้ว: `select distinct purpose from opd_visit_purposes` = `consult, joborder, purchase`
-
-### ความเสี่ยง
-- กลาง — มี data migration (`receipt`→`purchase`). ต้อง deploy code + migrate พร้อมกัน
-- ตรวจ CHECK constraint บน `opd_visit_purposes.purpose` / `opd_visits.visit_purpose` ก่อน migrate
-- ตรวจ report/badge อื่นที่ hardcode `'receipt'` นอกหน้า opd (grep ทั้ง repo)
+- คนไม่มี permission `frontend_customers_storage` → ไม่เห็นปุ่ม Storage Data
+- สร้างอัลบั้มใน 3 tab; upload png+pdf หลายไฟล์พร้อมกัน → สำเร็จ
+- upload ไฟล์ >1MB หรือ .docx → reject + alert
+- HN A upload → เปิด HN B ไม่เห็น (ผูก member_id)
+- ลบไฟล์/อัลบั้ม → หายทั้ง storage + DB
 
 ---
 
-## Review Agent Findings (2026-06-09)
+# Phase E — Task 1: Import System (ท้ายสุด ใหญ่สุด)
 
-### Phase 12 — BranchModal init
-[PASS] — lazy init `() => total > 0 ? splits.map(s => ({...s, amount: round4(total * s.sharePct / 100)})) : splits` ถูกต้อง
+### E1. Permission `lib/permissions.ts`
+- `BACKEND_FEATURES` (บรรทัด 3) เพิ่ม: `IMPORT:'backend_import'`, `IMPORT_HN:'backend_import_hn'`, `IMPORT_SERVICE:'backend_import_service'`
+- `FEATURE_LABELS`: `backend_import:'Import'`, `backend_import_hn:'Import HN'`, `backend_import_service:'Import Service Type'`
+- `FEATURE_CHILDREN`: `backend_import: ['backend_import_hn','backend_import_service']`
+- `FEATURE_PARENT`: ทั้งสอง child → `'backend_import'`
+- `FEATURE_GROUPS`: เพิ่ม group `{label:'Import', features:['backend_import'], section:'backend'}` (children render อัตโนมัติ)
 
-- `total = 0`: ส่ง `splits` ไปตรงๆ ไม่กระทบ (แสดง 0 ถูกต้องเมื่อตะกร้าว่าง)
-- `redistribute()`: คำนวณจาก `total` ปัจจุบันอิสระ ไม่ขึ้นกับ init — add/remove สาขายังถูก
-- `onChange` callback: รับ `localSplits` ตอน Apply เท่านั้น ไม่กระทบ seed ใน page.tsx
-- seed ใน page.tsx (`useEffect` line 221–227): set `sharePct: 100, amount: Math.round(total * 10000)/10000` — ถ้า seed ก่อนมี items ใน cart ค่า amount อาจ stale แต่ init fix นี้แก้ได้ถูกจุดแล้ว
+### E2. Nav `app/(backend)/layout.tsx`
+- import `Upload` จาก lucide (บรรทัด 7-12)
+- เพิ่ม `buildImportNav(perms)` (pattern เดียวกับ `buildProductNav` บรรทัด 57):
+```tsx
+function buildImportNav(perms: Set<AnyFeature>): NavSection[] {
+  if (!can(perms, BACKEND_FEATURES.IMPORT)) return []
+  const items: NavLeaf[] = []
+  if (can(perms, BACKEND_FEATURES.IMPORT_HN)) items.push({ label:'Import HN', href:'/backend/import/hn' })
+  if (can(perms, BACKEND_FEATURES.IMPORT_SERVICE)) items.push({ label:'Import Service Type', href:'/backend/import/service-type' })
+  // future: Import Task / Import SKU Product Type / Import SKU Amount Type / Import Bundle
+  if (items.length === 0) return []
+  return [{ label:'Import', icon: Upload, groups:[{ label:'นำเข้าข้อมูล', items }] }]
+}
+```
+- render: เพิ่ม `const importSections = perms ? buildImportNav(perms) : []` (ข้าง บรรทัด 317) + block แสดงใน Sidebar (pattern เดียวกับ sections บรรทัด 380-389) หัวข้อ "Import"
 
-### Phase 7 — default kindFilter
-[PASS] — `useState<KindFilter | null>('service')` + pre-filter ใน data-load callback ทำงานสอดคล้องกัน
+### E3. helper `lib/import-helpers.ts` (ใหม่)
+- `import * as XLSX from 'xlsx'`
+- `downloadTemplate(filename: string, headers: string[], sample?: string[][])`: สร้าง worksheet + `XLSX.writeFile`
+- `parseXlsx(file: File): Promise<Record<string,string>[]>`: read → `sheet_to_json` (header row แรก)
+- `isValidDate(y,m,d): boolean`: เช็คจริง (32/9 = false, 29 ก.พ. non-leap = false) — reuse logic จาก members/new validate (บรรทัด 230-234)
+- `parseThaiOrISODate(s): {y,m,d} | null`: รองรับ `yyyy-mm-dd`
 
-- `visibleSkus` (line 302): `!kindFilter` = false → ข้ามไป `s.sku_kind !== 'service'` filter ทำงานทันที
-- KIND_TABS button (line 873): `kindFilter === k.key` → service button highlight ถูกต้อง first render
-- data-load (line 168–169): `setFilteredGroups(_svcG)` + `setFilteredTypes(...)` ตรงกับ `kindFilter='service'` init
-- `activeCats` (line 300): `cats.filter(c => c.kind === 'service')` ถูก
-- `!kindFilter` guard (line 888): false → ไม่แสดง "กรุณาเลือกหมวด" เมื่อโหลดหน้า
-- bundle path: ตรวจ `kindFilter === 'bundle'` แยก explicit ไม่กระทบ
+### E4. Import HN — `app/(backend)/backend/import/hn/page.tsx` (ใหม่)
+**Layout**: header + ปุ่ม "Download Template" + `<input type="file" accept=".xlsx">` + preview table + ปุ่ม "นำเข้า"
 
-### Phase 11 — onFocus select-all
-[PASS] — `onFocus={e => e.currentTarget.select()}` บน controlled numeric inputs ไม่มีปัญหา
+**Template headers** (ตาม `members/new`): 
+`HN, Branch, ประเภท(thai/foreign), ชื่อ, ชื่อกลาง, นามสกุล, ชื่อเล่น, เพศ(male/female), สัญชาติ, วันเกิด(yyyy-mm-dd), เลขบัตร/พาสปอร์ต, เบอร์หลัก, เบอร์สำรอง, Email, LineID, Facebook, บ้านเลขที่, ซอย, หมู่, ถนน, ตำบล, อำเภอ, จังหวัด, รหัสไปรษณีย์, โรคประจำตัว, แพ้ยา/อาหาร`
 
-- `e.currentTarget.select()` fire ก่อน change event ทุกกรณี — ไม่ conflict กับ onChange handlers
-- browser compat: ทำงานใน Chrome/Firefox/Safari ทุก version ที่ใช้งานได้
-- tab navigation: focus fire เมื่อ tab เข้า field → select-all ช่วย UX ดีขึ้น ไม่ใช่ปัญหา
-- accessibility: ไม่กระทบ keyboard nav หรือ screen reader
+**Flow**:
+1. โหลด `branches` (id, code, name) เก็บ map; โหลด existing `id_number` set (หรือ query ตอน validate)
+2. parse → validate **ทุก row ก่อน** (เก็บ errors[]):
+   - Branch: ต้อง match `branches.code` หรือ `branches.name` → ไม่ match = error `"row N: สาขา 'X' ไม่ตรงระบบ"`
+   - วันเกิด (ถ้ากรอก): `isValidDate` → ผิด = error `"row N: วันเกิด '32/9/2069' ไม่ถูกต้อง"`
+   - id_number: ซ้ำในไฟล์เอง หรือซ้ำใน DB → error `"row N: เลขบัตร 'X' ซ้ำ"`
+   - field บังคับ (ชื่อ/นามสกุล/ประเภท) ว่าง → error
+3. **ถ้ามี error ใดๆ → Block ทั้งไฟล์** แสดง alert/panel list ทุก error (column + เหตุผล) ไม่ insert อะไรเลย
+4. ถ้าผ่านหมด → insert **sequential** (for-loop await):
+   - HN ว่าง → `generateMemberCode(supabase, branchCode)`; HN กรอก → ใช้ตามนั้น (set `member_code`)
+   - วันเกิดว่าง → `date_of_birth: null` (created_at เป็น timestamp auto)
+   - build phone (เลข, strip 0 ถ้า +66 — reuse pattern buildPhone), medical/allergies split ', '
+5. progress + สรุป "นำเข้า N รายการสำเร็จ"
 
-**หมายเหตุ pre-existing (ไม่ใช่ regression จาก Phase 11):** inputs ยังใช้ `value={number}` → ถ้า user ลบตัวเลขจนว่าง onChange returns early (`parseFloat('') = NaN`) → field snap กลับเป็นค่าเดิม พฤติกรรมนี้มีอยู่ก่อนแล้ว และ Phase 11 plan step 2 ("อนุญาตค่าว่าง") ระบุว่าจะแก้แยก ไม่ใช่ scope ของ Phase 11 นี้
+**Validate**: template โหลด; ไฟล์ branch ผิด/ID ซ้ำ/วันผิด → block + list error; ไฟล์ถูก → HN ว่าง=running no, HN กรอก=ตามนั้น, ตรวจ DB
 
-### Summary: Items needing fix
-- none — ทั้ง 3 phases ผ่าน ไม่พบ bug ที่ต้องแก้
+### E5. Import Service Type — `app/(backend)/backend/import/service-type/page.tsx` (ใหม่)
+**Template headers**: `Category, Group, Type, Service(ชื่อ), ServiceID, ชื่อบนใบเสร็จ, หน่วย, price_type(fixed/open), ราคา(min), ราคาสูงสุด(max)`
+ตัวอย่าง sample 2 row: `Injection,Botox,Botox Allergan,...` / `Injection,Botox,Botox Dysport,...`
+
+**Flow**:
+1. โหลด existing `sku_categories`/`sku_groups`/`sku_types` (kind='service') เก็บ map by name (+ parent)
+2. parse → validate: ServiceID/Service/Category/Group/Type ว่าง = error; price_type='open' แต่ไม่มี max = error; ราคาไม่ใช่เลข = error → **error ใดๆ block ทั้งไฟล์** + list
+3. ผ่าน → process **sequential** (สำคัญเพราะ unique_code gen อ่าน max DB):
+   - หา/สร้าง Category by name: ไม่มี → `generateCategoryCode(supabase,'service')` + insert `sku_categories {name, kind:'service', unique_code, is_active:true}` → เก็บ id เข้า map (เพื่อ row ถัดไป reuse ไม่สร้างซ้ำ)
+   - หา/สร้าง Group by (name + category_id): ไม่มี → `generateGroupCode` + insert
+   - หา/สร้าง Type by (name + group_id): ไม่มี → `generateTypeCode` + insert
+   - insert `skus`: `generateSkuInternalId(supabase,'service')` + {service_id(upper), sku_kind:'service', internal_id, category_id, group_id, type_id, name, display_name, unit, price_type, price:parseFloat(min), price_max: open?parseFloat(max):null, is_active:true, is_visible:true}
+4. de-dup: หลาย row Category/Group เดียวกัน → สร้างครั้งเดียว (เช็ค map ก่อนสร้าง); Type Allergan vs Dysport ภายใต้ Botox = 2 type 2 sku
+5. สรุป "สร้าง: X category, Y group, Z type, W service"
+
+**Validate**: import 2 row Botox → Injection 1 category, Botox 1 group, Allergan+Dysport 2 type, 2 sku; open price เก็บ min(price)+max(price_max); ServiceID ถูก upper; ดู DB
+
+---
+
+## แพลนอนาคต (ยังไม่ทำ — placeholder ใน nav comment)
+- Import Task: Import Task Group (calc) + Import Task (ใช้ Service Code ผูก Task Group/Task ID)
+- Import SKU Product Type / Import SKU Amount Type / Import Bundle
+
+## ความเสี่ยงรวม
+| Risk | ระดับ | mitigate |
+|---|---|---|
+| unique_code/internal_id/running-no race ตอน bulk | สูง | **insert/gen sequential await ทีละ row** ห้าม Promise.all ตรง gen code |
+| Storage RLS ครั้งแรก (greenfield) | กลาง | private bucket + signedUrl + filter member_id ทุก query |
+| ลบอัลบั้ม orphan (storage vs row) | กลาง | remove storage ก่อน → delete row; cascade FK; handleDbError |
+| regenerate types หลัง migration Phase D | ต่ำ | MCP generate_typescript_types ก่อนเขียน StorageDataModal |
+| field บังคับใหม่กระทบ flow เปิด HN | ต่ำ | ปุ่ม "ไม่มี"/"ปฏิเสธการแพ้" |
+| Phase C: JO doctor อยู่ทั้ง job_orders.doctor_id และ item_tasks | กลาง | union distinct ทั้ง 2 แหล่ง เลี่ยงนับซ้ำ/ตก |
+
+---
+
+## Sonnet Handoff Note (อ่านก่อนลงมือ)
+1. **sequential = ทุกตัวที่อ่าน max DB แล้ว +1** — gen unique_code (CSV/GSV/TSV/SV) **และ** `generateMemberCode` (RPC `next_doc_no`). for-loop await ทีละ row, ห้าม Promise.all. ไม่งั้น code ซ้ำ.
+2. **Import = validate ทุก row ก่อน → error ใดๆ block ทั้งไฟล์** (Phase E). ห้าม insert-as-you-go แล้ว error กลางทาง = data ครึ่งๆ.
+3. **parallel OK เฉพาะงานไม่อ่าน max DB** — storage upload หลายไฟล์ (Phase D บรรทัด 239) Promise.all ได้; code gen ห้าม. เกณฑ์แยก = "อ่าน max แล้ว +1 ไหม".
+4. **Phase D ต้อง `generate_typescript_types` หลัง migration ก่อนเขียน StorageDataModal** ไม่งั้น table ใหม่ไม่มี type.
+5. **Phase C นับ staff = union distinct 2 แหล่ง** — doctor: `job_orders.doctor_id` ∪ `item_tasks(staff_role='doctor')`; therapist: `job_order_therapists` ∪ `item_tasks(staff_role='therapist')`. ใช้ Set กันนับซ้ำ.
+6. **input/select/textarea ใหม่ทุกอันใส่ `text-gray-900`** (กฎบรรทัด 5) — ห้ามปล่อย default.
+
+---
+
+## Bugs & Risks พบหลัง Implement + Fix Playbook (สำหรับ Sonnet)
+
+> ~~BUG-1 ✅~~ ~~RISK-3 ✅~~ ~~BUG-2 ✅~~ ~~RISK-4 ✅~~ RISK-5 (operational/SQL — รอ user รัน) ~~RISK-6 ✅~~
+> ทุก fix ต้อง `npm run build` ผ่าน + ทดสอบ browser ก่อน mark done
+
+---
+
+### 🔴 BUG-1 [MED]: StorageDataModal — storage orphan เมื่อ DB insert fail
+**ไฟล์:** `app/(frontend)/frontend/customers/StorageDataModal.tsx` บรรทัด 110-128 (`handleUpload`)
+
+**ปัญหา:** `storage.upload` สำเร็จ แต่ `member_storage_files` insert fail → ไฟล์ค้างใน bucket ไม่มี row ชี้ → ลบจาก UI ไม่ได้ (orphan กิน quota)
+
+**Fix (copy ได้):** ใน `Promise.all(valid.map(...))` เปลี่ยน block insert เป็น:
+```ts
+const { error: dbErr } = await supabase.from('member_storage_files').insert({
+  album_id: selectedAlbum.id,
+  member_id: member.id,
+  file_name: f.name,
+  file_path: path,
+  mime_type: f.type,
+  size_bytes: f.size,
+  uploaded_by_username: username,
+})
+if (dbErr) {
+  await supabase.storage.from('member-storage').remove([path]) // rollback orphan
+  handleDbError(dbErr, `บันทึก ${f.name}`)
+}
+```
+**ทดสอบ:** mock dbErr (ปิด RLS insert ชั่วคราว) → upload → ยืนยัน bucket ไม่มีไฟล์ค้าง
+
+---
+
+### 🟡 RISK-3 [MED]: Import HN — `generateMemberCode` + `buildDatePrefix` duplicate
+**ไฟล์:** `app/(backend)/backend/import/hn/page.tsx:31-46` ซ้ำกับ `app/(frontend)/frontend/members/new/page.tsx:68-86`
+
+**ปัญหา:** 2 ก๊อปปี้ identical (prefix `CU{branch}{yymmdd}` + RPC `next_doc_no` + padStart 5). แก้ที่เดียว อีกที่ลืม → HN format เพี้ยน
+
+**Fix — สร้าง `lib/member-helpers.ts`:**
+```ts
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+export function buildDatePrefix(branchCode: string): string {
+  const now = new Date()
+  const yy = String(now.getFullYear()).slice(-2)
+  const mm = String(now.getMonth() + 1).padStart(2, '0')
+  const dd = String(now.getDate()).padStart(2, '0')
+  return `CU${branchCode}${yy}${mm}${dd}`
+}
+
+export async function generateMemberCode(
+  supabase: SupabaseClient,
+  branchCode: string,
+): Promise<string> {
+  const prefix = buildDatePrefix(branchCode)
+  const { data, error } = await supabase.rpc('next_doc_no', {
+    p_key: prefix, p_table: 'members', p_col: 'member_code',
+  })
+  if (error) throw error
+  return `${prefix}${String(data).padStart(5, '0')}`
+}
+```
+**แล้ว:**
+1. members/new/page.tsx: ลบ local `buildDatePrefix` + `generateMemberCode` (บรรทัด 68-86), `import { buildDatePrefix, generateMemberCode } from '@/lib/member-helpers'`. บรรทัด 381 ใช้ `buildDatePrefix` ได้เลย
+2. import/hn/page.tsx: ลบ local 2 ตัว (31-46), import เหมือนกัน
+3. **ระวัง sequential:** import HN ยัง for-loop await ทีละ row เหมือนเดิม (RPC bump counter ทุก call) — ห้าม Promise.all
+**ทดสอบ:** สร้าง member 1 คน (frontend) + import HN 2 rows → HN ต่อเนื่องไม่ซ้ำ
+
+---
+
+### 🟡 BUG-2 [LOW]: StorageDataModal render ใน DOM tree ของ MemberActionModal
+**ไฟล์:** `app/(frontend)/frontend/customers/page.tsx:157-159`
+
+**ปัญหา:** `<StorageDataModal>` (z-[70] fixed) อยู่ข้างใน `max-w-sm overflow-hidden` ของ action modal (z-50) — ตอนนี้ใช้งานได้เพราะ `position:fixed` หลุด overflow แต่เปราะ: ถ้าวันหน้าเติม `transform`/`will-change`/`filter` ที่ ancestor จะกลายเป็น containing block → modal โดน clip + z-index พัง
+
+**Fix — ใช้ React Portal (กันถาวร):** ใน StorageDataModal.tsx wrap return ด้วย `createPortal`:
+```ts
+import { createPortal } from 'react-dom'
+// ...
+return createPortal(
+  <div className="fixed inset-0 z-[70] ...">...</div>,
+  document.body,
+)
+```
+เพิ่ม guard SSR: `if (typeof document === 'undefined') return null` ก่อน createPortal (component เป็น 'use client' อยู่แล้ว แต่กันไว้)
+**ทดสอบ:** เปิด Storage Data → ภาพเต็มจอ, คลิกนอก action modal ไม่ปิด storage, ปิด storage กลับมา action modal ปกติ
+
+---
+
+### 🟡 RISK-4 [LOW]: Date filter ไม่มี timezone offset (+07:00)
+**ไฟล์:** `app/(frontend)/frontend/customers/page.tsx` — fetchPurchases:838-839, fetchJobOrders:854-855, fetchOpds:873-874 + Import pages ที่มี date filter
+
+**ปัญหา:** `from + 'T00:00:00'` ไม่ระบุ offset → Postgres แปลตาม timezone ของ DB session. ถ้าเป็น UTC ข้อมูล TH (UTC+7) ช่วง 00:00-07:00 ของวันแรก + 17:00-24:00 ของวันสุดท้ายจะ shift ผิด
+
+**Fix:** เติม `+07:00` ทุกจุด:
+```ts
+.gte('created_at', from + 'T00:00:00+07:00')
+.lte('created_at', to + 'T23:59:59+07:00')
+```
+ใช้ replace_all ระวัง — มี 3 คู่ใน customers/page.tsx + import pages. ตรวจทุกไฟล์ที่มี `'T00:00:00'` / `'T23:59:59'`
+**ทดสอบ:** สร้าง transaction เวลา ~01:00 น. → filter วันนั้น → ต้องเห็น
+
+---
+
+### 🟡 RISK-5 [LOW]: Permission `frontend_customers_storage` ไม่ถูก grant อัตโนมัติ
+**ไฟล์:** ไม่ใช่ code bug — operational
+
+**ปัญหา:** user ที่มีแถวใน `user_permissions` (non-superadmin) ไม่เห็นปุ่ม Storage Data จนกว่า grant
+
+**Fix (เลือก 1):**
+- **A (เร็ว, manual):** Backend > จัดการ Users > แก้สิทธิ์ user ที่ต้องการ → ติ๊ก `frontend_customers_storage`
+- **B (bulk, SQL):** grant ให้ทุก user ที่มี `frontend_customers` อยู่แล้ว:
+```sql
+INSERT INTO user_permissions (user_id, feature, granted)
+SELECT user_id, 'frontend_customers_storage', true
+FROM user_permissions
+WHERE feature = 'frontend_customers' AND granted = true
+ON CONFLICT (user_id, feature) DO NOTHING;
+```
+> ตรวจ unique constraint `(user_id, feature)` ก่อนรัน B. รันผ่าน Supabase MCP `execute_sql` (เป็น irreversible write — ยืนยันก่อน)
+
+---
+
+### 🟢 RISK-6 [LOW]: `clinic_staff.name` assumption ใน fetchJobOrders
+**ไฟล์:** `app/(frontend)/frontend/customers/page.tsx:857,862`
+
+**ปัญหา:** query `select('id, name, role')` + `map[s.id] = s.name ?? s.id`. ถ้า column จริงชื่ออื่น (`display_name`/`full_name`) → query error เงียบ (มี `if (joRes.error) return` แต่ staffRes ไม่เช็ค) → staffMap ว่าง → แสดง ID
+
+**Fix:**
+1. ยืนยัน schema ก่อน: Supabase MCP `list_tables` ดู `clinic_staff` columns
+2. ถ้า column ไม่ใช่ `name` → แก้ select + map ให้ตรง
+3. เพิ่ม guard: `if (staffRes.error) handleDbError(staffRes.error, 'โหลดรายชื่อพนักงาน')` กัน fail เงียบ
+**ทดสอบ:** เปิด Transaction History tab Job Order → ชื่อหมอ/ผู้ช่วยขึ้นถูก ไม่ใช่ UUID

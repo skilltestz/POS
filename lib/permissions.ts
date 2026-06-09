@@ -30,12 +30,16 @@ export const BACKEND_FEATURES = {
   DASHBOARD_OPD: 'backend_dashboard_opd',
   DASHBOARD_REVENUE_BRANCH: 'backend_dashboard_revenue_branch',
   DASHBOARD_REVENUE_SELLER: 'backend_dashboard_revenue_seller',
+  IMPORT: 'backend_import',
+  IMPORT_HN: 'backend_import_hn',
+  IMPORT_SERVICE: 'backend_import_service',
 } as const
 
 export const FRONTEND_FEATURES = {
   CREATE_MEMBER: 'frontend_create_member',
   CUSTOMERS: 'frontend_customers',
   CUSTOMERS_EDIT: 'frontend_customers_edit',
+  CUSTOMERS_STORAGE: 'frontend_customers_storage',
   POS: 'frontend_pos',
   JOB_ORDER: 'frontend_job_order',
   OPD: 'frontend_opd',
@@ -75,6 +79,9 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
   backend_pos_settings: 'ตั้งค่า POS',
   backend_users: 'จัดการ Users & สิทธิ์',
   backend_sales_staff: 'จัดการข้อมูล Sales',
+  backend_import: 'Import',
+  backend_import_hn: 'Import HN',
+  backend_import_service: 'Import Service Type',
   backend_dashboard: 'Dashboard',
   backend_dashboard_hn: 'Dashboard — จำนวน HN ในระบบ',
   backend_dashboard_opd: 'Dashboard — จำนวน OPD',
@@ -83,6 +90,7 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
   frontend_create_member: 'สร้างสมาชิก',
   frontend_customers: 'ลูกค้าทั้งหมด',
   frontend_customers_edit: 'แก้ไขข้อมูลลูกค้า',
+  frontend_customers_storage: 'Storage Data (ภาพลูกค้า)',
   frontend_pos: 'ระบบ POS',
   frontend_job_order: 'การ Job Order',
   frontend_opd: 'OPD',
@@ -103,7 +111,8 @@ export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
     'backend_report_backoffice_daily',
   ],
   backend_report_special: ['backend_report_special_customers'],
-  frontend_customers: ['frontend_customers_edit'],
+  backend_import: ['backend_import_hn', 'backend_import_service'],
+  frontend_customers: ['frontend_customers_edit', 'frontend_customers_storage'],
   frontend_opd: [],
 }
 
@@ -128,6 +137,9 @@ export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
   backend_report_special: 'backend_reports',
   backend_report_special_customers: 'backend_report_special',
   frontend_customers_edit: 'frontend_customers',
+  frontend_customers_storage: 'frontend_customers',
+  backend_import_hn: 'backend_import',
+  backend_import_service: 'backend_import',
 }
 
 export const FEATURE_GROUPS: {
@@ -149,6 +161,11 @@ export const FEATURE_GROUPS: {
   {
     label: 'อื่นๆ',
     features: ['backend_bundle', 'backend_pos_settings'],
+    section: 'backend',
+  },
+  {
+    label: 'Import',
+    features: ['backend_import'],
     section: 'backend',
   },
   {

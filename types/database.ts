@@ -1440,6 +1440,106 @@ export type Database = {
           },
         ]
       }
+      member_storage_albums: {
+        Row: {
+          category: string
+          created_at: string | null
+          created_by_username: string | null
+          id: string
+          member_id: string
+          name: string
+        }
+        Insert: {
+          category: string
+          created_at?: string | null
+          created_by_username?: string | null
+          id?: string
+          member_id: string
+          name: string
+        }
+        Update: {
+          category?: string
+          created_at?: string | null
+          created_by_username?: string | null
+          id?: string
+          member_id?: string
+          name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_storage_albums_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_storage_albums_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members_with_age"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      member_storage_files: {
+        Row: {
+          album_id: string
+          created_at: string | null
+          file_name: string
+          file_path: string
+          id: string
+          member_id: string
+          mime_type: string | null
+          size_bytes: number | null
+          uploaded_by_username: string | null
+        }
+        Insert: {
+          album_id: string
+          created_at?: string | null
+          file_name: string
+          file_path: string
+          id?: string
+          member_id: string
+          mime_type?: string | null
+          size_bytes?: number | null
+          uploaded_by_username?: string | null
+        }
+        Update: {
+          album_id?: string
+          created_at?: string | null
+          file_name?: string
+          file_path?: string
+          id?: string
+          member_id?: string
+          mime_type?: string | null
+          size_bytes?: number | null
+          uploaded_by_username?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_storage_files_album_id_fkey"
+            columns: ["album_id"]
+            isOneToOne: false
+            referencedRelation: "member_storage_albums"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_storage_files_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_storage_files_member_id_fkey"
+            columns: ["member_id"]
+            isOneToOne: false
+            referencedRelation: "members_with_age"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       members: {
         Row: {
           address_amphoe: string | null
@@ -2678,6 +2778,50 @@ export type Database = {
           },
           {
             foreignKeyName: "transaction_consult_transaction_id_fkey"
+            columns: ["transaction_id"]
+            isOneToOne: false
+            referencedRelation: "transactions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      transaction_date_edit_logs: {
+        Row: {
+          edit_round: number
+          edited_at: string
+          edited_by_user_id: string | null
+          edited_by_username: string
+          id: string
+          new_date: string
+          old_date: string
+          transaction_id: string
+          transaction_no: string
+        }
+        Insert: {
+          edit_round: number
+          edited_at?: string
+          edited_by_user_id?: string | null
+          edited_by_username: string
+          id?: string
+          new_date: string
+          old_date: string
+          transaction_id: string
+          transaction_no: string
+        }
+        Update: {
+          edit_round?: number
+          edited_at?: string
+          edited_by_user_id?: string | null
+          edited_by_username?: string
+          id?: string
+          new_date?: string
+          old_date?: string
+          transaction_id?: string
+          transaction_no?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "transaction_date_edit_logs_transaction_id_fkey"
             columns: ["transaction_id"]
             isOneToOne: false
             referencedRelation: "transactions"

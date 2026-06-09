@@ -2,22 +2,25 @@
 
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { Search, X, UserCircle, ShoppingCart, FileText, ClipboardList, Plus, Pencil, ChevronLeft } from 'lucide-react'
+import { Search, X, UserCircle, ShoppingCart, FileText, ClipboardList, Plus, Pencil, ChevronLeft, History, FolderLock } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import type { Tables } from '@/types/database'
 import { loadUserPermissions, can, FRONTEND_FEATURES, type AnyFeature } from '@/lib/permissions'
+import { useAlert } from '@/lib/alert-context'
 import {
   loadThaiAddressData,
   getAmphoeByZip,
   getEntriesByZipAmphoe,
   type ThaiEntry,
 } from '@/lib/thai-address'
+import { StorageDataModal } from './StorageDataModal'
 import {
   type PhoneField,
   type PickerState,
   PICKER_CLOSED,
   NATIONALITY_LIST,
   THAI_PROVINCES,
+  MONTHS,
   inputCls,
   selectCls,
   parsePhoneField,
@@ -29,7 +32,7 @@ import {
 } from '@/lib/member-form-shared'
 
 type Member = Tables<'members'>
-type ModalView = 'menu' | 'profile'
+type ModalView = 'menu' | 'profile' | 'history'
 type DropdownConfig = Tables<'dropdown_configs'>
 
 // ─── Avatars ─────────────────────────────────────────────────────────────────
@@ -114,12 +117,14 @@ function ActionButton({
 // ─── Member Action Modal ──────────────────────────────────────────────────────
 
 function MemberActionModal({
-  member, canEdit, onClose, onEditRequest, router,
+  member, canEdit, perms, onClose, onEditRequest, router,
 }: {
-  member: Member; canEdit: boolean; onClose: () => void
+  member: Member; canEdit: boolean; perms: Set<AnyFeature> | null; onClose: () => void
   onEditRequest: () => void; router: ReturnType<typeof useRouter>
 }) {
   const [view, setView] = useState<ModalView>('menu')
+  const [storageOpen, setStorageOpen] = useState(false)
+  const canStorage = can(perms, FRONTEND_FEATURES.CUSTOMERS_STORAGE)
 
   return (
     <div
@@ -128,7 +133,7 @@ function MemberActionModal({
     >
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
         <div className="relative flex flex-col items-center pt-7 pb-4 px-5 bg-gradient-to-b from-indigo-50 to-white border-b">
-          {view === 'profile' && (
+          {view !== 'menu' && (
             <button onClick={() => setView('menu')} className="absolute top-3 left-3 p-1.5 rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
               <ChevronLeft size={18} />
             </button>
@@ -150,19 +155,31 @@ function MemberActionModal({
           <p className="text-xs font-mono text-indigo-500 mt-1">HN: {member.member_code}</p>
         </div>
 
+        {storageOpen && (
+          <StorageDataModal member={member} onClose={() => setStorageOpen(false)} />
+        )}
+
         {view === 'menu' ? (
           <div className="p-4 space-y-2">
             <ActionButton icon={<UserCircle size={18} className="text-indigo-400" />} label="Profile" colorHover="hover:bg-indigo-50 hover:border-indigo-200 hover:text-indigo-700" onClick={() => setView('profile')} />
             <ActionButton icon={<ShoppingCart size={18} className="text-emerald-400" />} label="Sales (POS)" colorHover="hover:bg-emerald-50 hover:border-emerald-200 hover:text-emerald-700" onClick={() => router.push(`/frontend/pos?member_id=${member.id}`)} />
             <ActionButton icon={<FileText size={18} className="text-blue-400" />} label="OPD" colorHover="hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700" onClick={() => router.push(`/frontend/opd?member_id=${member.id}`)} />
             <ActionButton icon={<ClipboardList size={18} className="text-amber-400" />} label="Job Order" colorHover="hover:bg-amber-50 hover:border-amber-200 hover:text-amber-700" onClick={() => router.push(`/frontend/job-orders?member_id=${member.id}`)} />
+            <ActionButton icon={<History size={18} className="text-violet-400" />} label="Transaction History" colorHover="hover:bg-violet-50 hover:border-violet-200 hover:text-violet-700" onClick={() => setView('history')} />
+            {canStorage && (
+              <ActionButton icon={<FolderLock size={18} className="text-rose-400" />} label="Storage Data" colorHover="hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700" onClick={() => setStorageOpen(true)} />
+            )}
             {canEdit && (
               <ActionButton icon={<Pencil size={16} className="text-gray-400" />} label="แก้ไขข้อมูล" colorHover="hover:bg-gray-50" onClick={onEditRequest} />
             )}
           </div>
-        ) : (
+        ) : view === 'profile' ? (
           <div className="p-4 max-h-[55vh] overflow-y-auto">
             <ProfileTab member={member} />
+          </div>
+        ) : (
+          <div className="p-4 max-h-[55vh] overflow-y-auto">
+            <TransactionHistory member={member} />
           </div>
         )}
       </div>
@@ -539,9 +556,12 @@ function EditMemberModal({
                 <div className="flex items-center gap-2">
                   <input type="number" value={form.dob_day} onChange={e => set('dob_day', e.target.value)} placeholder="วัน" min={1} max={31} className={`${inputCls} w-20 text-center`} />
                   <span className="text-gray-400 text-sm">/</span>
-                  <input type="number" value={form.dob_month} onChange={e => set('dob_month', e.target.value)} placeholder="เดือน" min={1} max={12} className={`${inputCls} w-20 text-center`} />
+                  <select value={form.dob_month} onChange={e => set('dob_month', e.target.value)} className={`${selectCls} w-40`}>
+                    <option value="">— เดือน —</option>
+                    {MONTHS.map(m => <option key={m.value} value={String(m.value)}>{m.label}</option>)}
+                  </select>
                   <span className="text-gray-400 text-sm">/</span>
-                  <input type="number" value={form.dob_year} onChange={e => set('dob_year', e.target.value)} placeholder="ปี ค.ศ." min={1900} max={2100} className={`${inputCls} w-28 text-center`} />
+                  <input type="number" value={form.dob_year} onChange={e => set('dob_year', e.target.value)} placeholder="ปี ค.ศ." min={1900} max={new Date().getFullYear()} className={`${inputCls} w-28 text-center`} />
                 </div>
               </Field>
 
@@ -756,6 +776,275 @@ function EditMemberModal({
   )
 }
 
+// ─── Transaction History ──────────────────────────────────────────────────────
+
+interface PurchaseRecord {
+  id: string
+  receipt_no: string | null
+  created_at: string
+  total: number | null
+  transaction_items: { display_name: string | null; sku_name: string | null; qty: number | null; unit: string | null }[]
+}
+
+interface JobOrderRecord {
+  id: string
+  job_order_no: string | null
+  created_at: string
+  doctor_id: string | null
+  job_order_items: { sku_name: string | null; qty_used: number | null; unit_value: string | null }[]
+  job_order_therapists: { therapist_id: string }[]
+  job_order_item_tasks: { staff_id: string; staff_role: string }[]
+}
+
+interface OpdRecord {
+  id: string
+  opd_id: string | null
+  created_at: string
+  notes: string | null
+  opd_visit_purposes: { purpose: string }[]
+  opd_visit_transactions: { transaction_id: string }[]
+  opd_visit_job_orders: { job_order_id: string }[]
+}
+
+interface OpdDetail {
+  receipts: { receipt_no: string | null; items: string[] }[]
+  jobOrders: { job_order_no: string | null; services: string[] }[]
+}
+
+function TransactionHistory({ member }: { member: Member }) {
+  const supabase = createClient()
+  const { handleDbError } = useAlert()
+  const todayISO = () => new Date().toISOString().slice(0, 10)
+  const daysAgoISO = (n: number) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10)
+
+  const [tab, setTab] = useState<'purchase' | 'joborder' | 'opd'>('purchase')
+  const [from, setFrom] = useState(daysAgoISO(7))
+  const [to, setTo] = useState(todayISO())
+  const [loading, setLoading] = useState(false)
+
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([])
+  const [jobOrders, setJobOrders] = useState<JobOrderRecord[]>([])
+  const [staffMap, setStaffMap] = useState<Record<string, string>>({})
+  const [opds, setOpds] = useState<OpdRecord[]>([])
+  const [expandedOpd, setExpandedOpd] = useState<string | null>(null)
+  const [opdDetails, setOpdDetails] = useState<Record<string, OpdDetail>>({})
+
+  async function fetchPurchases() {
+    setLoading(true)
+    const { data, error } = await supabase
+      .from('transactions')
+      .select('id, receipt_no, created_at, total, transaction_items(display_name, sku_name, qty, unit)')
+      .eq('member_id', member.id)
+      .eq('status', 'confirmed')
+      .not('receipt_no', 'is', null)
+      .gte('created_at', from + 'T00:00:00+07:00')
+      .lte('created_at', to + 'T23:59:59+07:00')
+      .order('created_at', { ascending: false })
+    setLoading(false)
+    if (error) return
+    setPurchases((data ?? []) as PurchaseRecord[])
+  }
+
+  async function fetchJobOrders() {
+    setLoading(true)
+    const [joRes, staffRes] = await Promise.all([
+      supabase
+        .from('job_orders')
+        .select('id, job_order_no, created_at, doctor_id, job_order_items(sku_name, qty_used, unit_value), job_order_therapists(therapist_id), job_order_item_tasks(staff_id, staff_role)')
+        .eq('member_id', member.id)
+        .eq('status', 'finish')
+        .gte('created_at', from + 'T00:00:00+07:00')
+        .lte('created_at', to + 'T23:59:59+07:00')
+        .order('created_at', { ascending: false }),
+      supabase.from('clinic_staff').select('id, name, role'),
+    ])
+    setLoading(false)
+    if (joRes.error) return
+    if (staffRes.error) handleDbError(staffRes.error, 'โหลดรายชื่อพนักงาน')
+    const map: Record<string, string> = {}
+    for (const s of staffRes.data ?? []) map[s.id] = s.name ?? s.id
+    setStaffMap(map)
+    setJobOrders((joRes.data ?? []) as JobOrderRecord[])
+  }
+
+  async function fetchOpds() {
+    setLoading(true)
+    const { data, error } = await supabase
+      .from('opd_visits')
+      .select('id, opd_id, created_at, notes, opd_visit_purposes(purpose), opd_visit_transactions(transaction_id), opd_visit_job_orders(job_order_id)')
+      .eq('member_id', member.id)
+      .gte('created_at', from + 'T00:00:00+07:00')
+      .lte('created_at', to + 'T23:59:59+07:00')
+      .order('created_at', { ascending: false })
+    setLoading(false)
+    if (error) return
+    setOpds((data ?? []) as OpdRecord[])
+  }
+
+  async function fetchOpdDetail(opdId: string, txIds: string[], joIds: string[]) {
+    const [txRes, joRes] = await Promise.all([
+      txIds.length > 0
+        ? supabase.from('transactions').select('id, receipt_no, transaction_items(display_name, sku_name, qty, unit)').in('id', txIds)
+        : Promise.resolve({ data: [] as { id: string; receipt_no: string | null; transaction_items: { display_name: string | null; sku_name: string | null; qty: number | null; unit: string | null }[] }[] }),
+      joIds.length > 0
+        ? supabase.from('job_orders').select('id, job_order_no, job_order_items(sku_name, qty_used)').in('id', joIds)
+        : Promise.resolve({ data: [] as { id: string; job_order_no: string | null; job_order_items: { sku_name: string | null; qty_used: number | null }[] }[] }),
+    ])
+    const receipts = (txRes.data ?? []).map((t) => ({
+      receipt_no: t.receipt_no,
+      items: (t.transaction_items ?? []).map((i) => `${i.display_name ?? i.sku_name ?? ''} ×${i.qty ?? ''} ${i.unit ?? ''}`),
+    }))
+    const jobOrderDetails = (joRes.data ?? []).map((j) => ({
+      job_order_no: j.job_order_no,
+      services: (j.job_order_items ?? []).map((i) => `${i.sku_name ?? ''} ×${i.qty_used ?? ''}`),
+    }))
+    setOpdDetails(prev => ({ ...prev, [opdId]: { receipts, jobOrders: jobOrderDetails } }))
+  }
+
+  useEffect(() => {
+    if (tab === 'purchase') fetchPurchases()
+    else if (tab === 'joborder') fetchJobOrders()
+    else fetchOpds()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, from, to])
+
+  const tabs = [
+    ['purchase', 'ซื้อสินค้า'],
+    ['joborder', 'Job Order'],
+    ['opd', 'OPD Log'],
+  ] as const
+
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2">
+        {tabs.map(([key, label]) => (
+          <button key={key} type="button"
+            onClick={() => setTab(key)}
+            className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${tab === key ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-2 text-xs text-gray-500">
+        <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1 text-gray-900 text-xs" />
+        <span>—</span>
+        <input type="date" value={to} onChange={e => setTo(e.target.value)} className="border border-gray-300 rounded-lg px-2 py-1 text-gray-900 text-xs" />
+      </div>
+
+      {loading && <p className="text-center text-xs text-gray-400 py-4">กำลังโหลด...</p>}
+
+      {!loading && tab === 'purchase' && (
+        purchases.length === 0
+          ? <p className="text-center text-xs text-gray-400 py-4">ไม่มีรายการในช่วงนี้</p>
+          : <div className="space-y-3">
+              {purchases.map(p => (
+                <div key={p.id} className="rounded-xl border border-gray-200 p-3 text-sm">
+                  <div className="flex justify-between items-center mb-1">
+                    <span className="font-medium text-gray-800">Receipt: {p.receipt_no}</span>
+                    <span className="text-xs text-gray-400">{new Date(p.created_at).toLocaleDateString('th-TH')}</span>
+                  </div>
+                  <ul className="text-xs text-gray-600 space-y-0.5">
+                    {p.transaction_items.map((item, i) => (
+                      <li key={i}>{item.display_name ?? item.sku_name} ×{item.qty} {item.unit}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+      )}
+
+      {!loading && tab === 'joborder' && (
+        jobOrders.length === 0
+          ? <p className="text-center text-xs text-gray-400 py-4">ไม่มีรายการในช่วงนี้</p>
+          : <div className="space-y-3">
+              {jobOrders.map(jo => {
+                const doctorSet = new Set<string>()
+                const therapistSet = new Set<string>()
+                if (jo.doctor_id) doctorSet.add(jo.doctor_id)
+                for (const t of jo.job_order_item_tasks) {
+                  if (t.staff_role === 'doctor') doctorSet.add(t.staff_id)
+                  else if (t.staff_role === 'therapist') therapistSet.add(t.staff_id)
+                }
+                for (const t of jo.job_order_therapists) therapistSet.add(t.therapist_id)
+                return (
+                  <div key={jo.id} className="rounded-xl border border-gray-200 p-3 text-sm">
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="font-medium text-gray-800">JO: {jo.job_order_no}</span>
+                      <span className="text-xs text-gray-400">{new Date(jo.created_at).toLocaleDateString('th-TH')}</span>
+                    </div>
+                    <p className="text-xs text-gray-500 mb-1">
+                      แพทย์ {doctorSet.size} คน, ผู้ช่วยแพทย์ {therapistSet.size} คน
+                    </p>
+                    <ul className="text-xs text-gray-600 space-y-0.5">
+                      {jo.job_order_items.map((item, i) => (
+                        <li key={i}>{item.sku_name} ×{item.qty_used}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )
+              })}
+            </div>
+      )}
+
+      {!loading && tab === 'opd' && (
+        opds.length === 0
+          ? <p className="text-center text-xs text-gray-400 py-4">ไม่มีรายการในช่วงนี้</p>
+          : <div className="space-y-3">
+              {opds.map(opd => {
+                const isExpanded = expandedOpd === opd.id
+                return (
+                  <div key={opd.id} className="rounded-xl border border-gray-200 p-3 text-sm">
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="font-medium text-gray-800">OPD: {opd.opd_id}</span>
+                      <span className="text-xs text-gray-400">{new Date(opd.created_at).toLocaleDateString('th-TH')}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1 mb-1">
+                      {opd.opd_visit_purposes.map((p, i) => (
+                        <span key={i} className="text-[10px] bg-blue-50 text-blue-600 border border-blue-200 rounded-full px-2 py-0.5">{p.purpose}</span>
+                      ))}
+                    </div>
+                    {opd.notes && <p className="text-xs text-gray-500 mb-1">{opd.notes}</p>}
+                    <button type="button"
+                      onClick={async () => {
+                        if (isExpanded) { setExpandedOpd(null); return }
+                        setExpandedOpd(opd.id)
+                        if (!opdDetails[opd.id]) {
+                          await fetchOpdDetail(
+                            opd.id,
+                            opd.opd_visit_transactions.map(t => t.transaction_id),
+                            opd.opd_visit_job_orders.map(j => j.job_order_id),
+                          )
+                        }
+                      }}
+                      className="text-xs text-violet-600 hover:underline">
+                      {isExpanded ? 'ย่อ' : 'ดูรายละเอียด'}
+                    </button>
+                    {isExpanded && opdDetails[opd.id] && (
+                      <div className="mt-2 space-y-1 pl-2 border-l-2 border-violet-200">
+                        {opdDetails[opd.id].receipts.map((r, i) => (
+                          <div key={i} className="text-xs">
+                            <span className="font-medium text-gray-700">Receipt: {r.receipt_no}</span>
+                            <ul className="text-gray-500 pl-2">{r.items.map((item, j) => <li key={j}>{item}</li>)}</ul>
+                          </div>
+                        ))}
+                        {opdDetails[opd.id].jobOrders.map((j, i) => (
+                          <div key={i} className="text-xs">
+                            <span className="font-medium text-gray-700">JO: {j.job_order_no}</span>
+                            <ul className="text-gray-500 pl-2">{j.services.map((s, k) => <li key={k}>{s}</li>)}</ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Customers Page ───────────────────────────────────────────────────────────
 
 export default function CustomersPage() {
@@ -831,6 +1120,7 @@ export default function CustomersPage() {
         <MemberActionModal
           member={selected}
           canEdit={canEdit}
+          perms={perms}
           onClose={() => setSelected(null)}
           onEditRequest={() => setEditOpen(true)}
           router={router}

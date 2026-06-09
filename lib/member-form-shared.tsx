@@ -42,18 +42,12 @@ export const NATIONALITY_LIST = [
 ]
 
 export const MONTHS = [
-  { value: 1, label: '1 มกราคม' },
-  { value: 2, label: '2 กุมภาพันธ์' },
-  { value: 3, label: '3 มีนาคม' },
-  { value: 4, label: '4 เมษายน' },
-  { value: 5, label: '5 พฤษภาคม' },
-  { value: 6, label: '6 มิถุนายน' },
-  { value: 7, label: '7 กรกฎาคม' },
-  { value: 8, label: '8 สิงหาคม' },
-  { value: 9, label: '9 กันยายน' },
-  { value: 10, label: '10 ตุลาคม' },
-  { value: 11, label: '11 พฤศจิกายน' },
-  { value: 12, label: '12 ธันวาคม' },
+  { value: 1, label: 'มกราคม' }, { value: 2, label: 'กุมภาพันธ์' },
+  { value: 3, label: 'มีนาคม' }, { value: 4, label: 'เมษายน' },
+  { value: 5, label: 'พฤษภาคม' }, { value: 6, label: 'มิถุนายน' },
+  { value: 7, label: 'กรกฎาคม' }, { value: 8, label: 'สิงหาคม' },
+  { value: 9, label: 'กันยายน' }, { value: 10, label: 'ตุลาคม' },
+  { value: 11, label: 'พฤศจิกายน' }, { value: 12, label: 'ธันวาคม' },
 ] as const
 
 export function getNationalityList(type: 'thai' | 'foreign'): string[] {
@@ -126,10 +120,11 @@ export function Field({ label, required, children }: {
   )
 }
 
-export function TagInput({ tags, onChange, placeholder }: {
+export function TagInput({ tags, onChange, placeholder, quickAdd }: {
   tags: string[]
   onChange: (t: string[]) => void
   placeholder?: string
+  quickAdd?: string[]
 }) {
   const [input, setInput] = useState('')
   const ref = useRef<HTMLInputElement>(null)
@@ -143,6 +138,17 @@ export function TagInput({ tags, onChange, placeholder }: {
 
   return (
     <div className="space-y-2">
+      {quickAdd?.length ? (
+        <div className="flex gap-1.5">
+          {quickAdd.map(q => (
+            <button type="button" key={q}
+              onClick={() => { if (!tags.includes(q)) onChange([...tags, q]) }}
+              className="rounded-full border border-gray-300 px-2.5 py-0.5 text-xs text-gray-600 hover:bg-gray-50">
+              {q}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {tags.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {tags.map((t, i) => (

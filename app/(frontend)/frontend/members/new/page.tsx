@@ -28,6 +28,7 @@ import {
   PhoneInput,
   getNationalityList,
 } from '@/lib/member-form-shared'
+import { buildDatePrefix, generateMemberCode } from '@/lib/member-helpers'
 
 type DropdownConfig = Tables<'dropdown_configs'>
 
@@ -63,26 +64,6 @@ const INITIAL: FormData = {
   address_zip: '', address_tambon: '', address_amphoe: '', address_province: '',
   medical_conditions: [], allergies: [],
   source_channel: '', appointment_channel: '', special_remarks: '', branch_id: '',
-}
-
-function buildDatePrefix(branchCode: string): string {
-  const now = new Date()
-  const yy = String(now.getFullYear()).slice(-2)
-  const mm = String(now.getMonth() + 1).padStart(2, '0')
-  const dd = String(now.getDate()).padStart(2, '0')
-  return `CU${branchCode}${yy}${mm}${dd}`
-}
-
-async function generateMemberCode(
-  supabase: ReturnType<typeof import('@/lib/supabase-browser').createClient>,
-  branchCode: string,
-): Promise<string> {
-  const prefix = buildDatePrefix(branchCode)
-  const { data, error } = await supabase.rpc('next_doc_no', {
-    p_key: prefix, p_table: 'members', p_col: 'member_code',
-  })
-  if (error) throw error
-  return `${prefix}${String(data).padStart(5, '0')}`
 }
 
 function buildEmail(local: string, domain: string, custom: string): string | null {
@@ -210,28 +191,25 @@ export default function NewMemberPage() {
     }
     if (!form.branch_id) { msgs.push('กรุณาเลือกสาขา'); fields.push(null) }
     if (!form.nationality.trim()) { msgs.push('กรุณากรอกสัญชาติ'); fields.push('nationality') }
+    if (!form.phone_main.number.trim()) { msgs.push('กรุณากรอกเบอร์โทรหลัก'); fields.push(null) }
+    if (!form.dob_day || !form.dob_month || !form.dob_year) { msgs.push('กรุณากรอกวันเกิดให้ครบ'); fields.push(null) }
+    if (form.medical_conditions.length === 0) { msgs.push('กรุณาระบุโรคประจำตัว (กด "ไม่มี" ได้)'); fields.push(null) }
+    if (form.allergies.length === 0) { msgs.push('กรุณาระบุการแพ้ยา/อาหาร (กด "ปฏิเสธการแพ้" ได้)'); fields.push(null) }
 
-    const hasDay = !!form.dob_day
-    const hasMonth = !!form.dob_month
-    const hasYear = !!form.dob_year
-    if (hasDay || hasMonth || hasYear) {
-      if (!hasDay || !hasMonth || !hasYear) {
-        msgs.push('วันเกิด: กรอกวัน เดือน และปีให้ครบทั้ง 3 ช่อง'); fields.push(null)
+    if (form.dob_day && form.dob_month && form.dob_year) {
+      const d = parseInt(form.dob_day)
+      const mo = parseInt(form.dob_month)
+      const y = parseInt(form.dob_year)
+      const currentYear = new Date().getFullYear()
+      if (isNaN(d) || d < 1 || d > 31) {
+        msgs.push('วันเกิด: วันต้องอยู่ระหว่าง 1–31'); fields.push(null)
+      } else if (isNaN(y) || y < 1900 || y > currentYear) {
+        msgs.push(`วันเกิด: ปีต้องอยู่ระหว่าง ค.ศ. 1900–${currentYear}`); fields.push(null)
       } else {
-        const d = parseInt(form.dob_day)
-        const mo = parseInt(form.dob_month)
-        const y = parseInt(form.dob_year)
-        const currentYear = new Date().getFullYear()
-        if (isNaN(d) || d < 1 || d > 31) {
-          msgs.push('วันเกิด: วันต้องอยู่ระหว่าง 1–31'); fields.push(null)
-        } else if (isNaN(y) || y < 1900 || y > currentYear) {
-          msgs.push(`วันเกิด: ปีต้องอยู่ระหว่าง ค.ศ. 1900–${currentYear}`); fields.push(null)
-        } else {
-          const maxDays = [31, 28 + (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 1 : 0),
-            31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-          if (d > maxDays[mo - 1]) {
-            msgs.push(`วันเกิด: เดือนที่เลือกมีไม่ถึง ${d} วัน`); fields.push(null)
-          }
+        const maxDays = [31, 28 + (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 1 : 0),
+          31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        if (d > maxDays[mo - 1]) {
+          msgs.push(`วันเกิด: เดือนที่เลือกมีไม่ถึง ${d} วัน`); fields.push(null)
         }
       }
     }
@@ -442,7 +420,7 @@ export default function NewMemberPage() {
                 </div>
               </Field>
 
-              <Field label="วัน/เดือน/ปีเกิด (ค.ศ.)">
+              <Field label="วัน/เดือน/ปีเกิด (ค.ศ.)" required>
                 <div className="flex items-center gap-2">
                   <input type="number" value={form.dob_day} onChange={e => set('dob_day', e.target.value)} placeholder="วัน" min={1} max={31} className={`${inputCls} w-20 text-center`} />
                   <span className="text-gray-400 text-sm">/</span>
@@ -453,7 +431,7 @@ export default function NewMemberPage() {
                   <span className="text-gray-400 text-sm">/</span>
                   <input type="number" value={form.dob_year} onChange={e => set('dob_year', e.target.value)} placeholder="ปี ค.ศ." min={1900} max={new Date().getFullYear()} className={`${inputCls} w-28 text-center`} />
                 </div>
-                <p className="text-[11px] text-gray-400 mt-1">ไม่บังคับ — กรอกเป็น ค.ศ. เช่น 15 / 3 / 1990</p>
+                <p className="text-[11px] text-gray-400 mt-1">กรอกเป็น ค.ศ. เช่น 15 / มีนาคม / 1990</p>
               </Field>
 
               <Field label={form.nationality_type === 'thai' ? 'เลขบัตรประชาชน' : 'เลขพาสปอร์ต'} required>
@@ -484,7 +462,7 @@ export default function NewMemberPage() {
             <section className="space-y-4">
               <h2 className="text-sm font-semibold text-gray-700 border-b pb-2">ช่องทางติดต่อ</h2>
 
-              <Field label="เบอร์โทรหลัก">
+              <Field label="เบอร์โทรหลัก" required>
                 <PhoneInput value={form.phone_main} onChange={v => set('phone_main', v)} placeholder="8311193529" />
                 <p className="text-xs text-gray-400 mt-1">กรอกตัวเลขเท่านั้น ไม่ต้องใส่ขีด • เลข 0 นำหน้าจะถูกตัดออกอัตโนมัติ</p>
               </Field>
@@ -633,11 +611,11 @@ export default function NewMemberPage() {
             {/* ข้อมูลสุขภาพ */}
             <section className="space-y-4">
               <h2 className="text-sm font-semibold text-gray-700 border-b pb-2">ข้อมูลสุขภาพ</h2>
-              <Field label="โรคประจำตัว">
-                <TagInput tags={form.medical_conditions} onChange={v => set('medical_conditions', v)} placeholder="พิมพ์แล้วกด + หรือ Enter" />
+              <Field label="โรคประจำตัว" required>
+                <TagInput tags={form.medical_conditions} onChange={v => set('medical_conditions', v)} placeholder="พิมพ์แล้วกด + หรือ Enter" quickAdd={['ไม่มี']} />
               </Field>
-              <Field label="แพ้ยา/อาหาร">
-                <TagInput tags={form.allergies} onChange={v => set('allergies', v)} placeholder="พิมพ์แล้วกด + หรือ Enter" />
+              <Field label="แพ้ยา/อาหาร" required>
+                <TagInput tags={form.allergies} onChange={v => set('allergies', v)} placeholder="พิมพ์แล้วกด + หรือ Enter" quickAdd={['ปฏิเสธการแพ้']} />
               </Field>
             </section>
 
