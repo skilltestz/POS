@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import { useBranch } from '@/lib/branch-context'
@@ -135,6 +135,10 @@ export default function PosPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const { handleDbError } = useAlert()
+
+  const holdTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const startHold = (fn: () => void) => { fn(); holdTimerRef.current = setInterval(fn, 120) }
+  const stopHold = () => { if (holdTimerRef.current) { clearInterval(holdTimerRef.current); holdTimerRef.current = null } }
   const [savedTx, setSavedTx] = useState<{ contractNo: string; total: number; memberName: string } | null>(null)
 
   // Load everything on mount
@@ -838,16 +842,16 @@ export default function PosPage() {
                 <div>
                   <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">ราคา/หน่วย</label>
                   <div className="relative mt-1"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
-                    <input type="number" min={priceModal.sku.price} max={priceModal.sku.price_max ?? undefined} value={priceModal.price} onChange={e => { setPriceModalError(''); setPriceModal(p => p ? { ...p, price: e.target.value } : p) }} className="w-full rounded-lg border border-gray-300 pl-7 pr-3 py-2 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" autoFocus />
+                    <input type="number" min={priceModal.sku.price} max={priceModal.sku.price_max ?? undefined} value={priceModal.price} onChange={e => { setPriceModalError(''); setPriceModal(p => p ? { ...p, price: e.target.value } : p) }} className="w-full rounded-lg border border-gray-300 pl-7 pr-3 py-2 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]" autoFocus />
                   </div>
                 </div>
               )}
               <div>
                 <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">จำนวน</label>
                 <div className="mt-1 flex items-center gap-2">
-                  <button onClick={() => setPriceModal(p => p ? { ...p, qty: String(Math.max(1, (parseInt(p.qty) || 1) - 1)) } : p)} className="w-10 h-10 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 flex-shrink-0"><Minus size={15} /></button>
-                  <input type="number" min={1} value={priceModal.qty} onChange={e => setPriceModal(p => p ? { ...p, qty: e.target.value } : p)} onFocus={e => e.currentTarget.select()} className="flex-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-center font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900" autoFocus={!priceModal.priceEditable} />
-                  <button onClick={() => setPriceModal(p => p ? { ...p, qty: String((parseInt(p.qty) || 1) + 1) } : p)} className="w-10 h-10 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 flex-shrink-0"><Plus size={15} /></button>
+                  <button onMouseDown={e => { e.preventDefault(); startHold(() => setPriceModal(p => p ? { ...p, qty: String(Math.max(1, (parseInt(p.qty) || 1) - 1)) } : p)) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setPriceModal(p => p ? { ...p, qty: String(Math.max(1, (parseInt(p.qty) || 1) - 1)) } : p)) }} onTouchEnd={stopHold} className="w-10 h-10 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 flex-shrink-0"><Minus size={15} /></button>
+                  <input type="number" min={1} value={priceModal.qty} onChange={e => setPriceModal(p => p ? { ...p, qty: e.target.value } : p)} onFocus={e => e.currentTarget.select()} className="flex-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-center font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500 text-gray-900 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]" autoFocus={!priceModal.priceEditable} />
+                  <button onMouseDown={e => { e.preventDefault(); startHold(() => setPriceModal(p => p ? { ...p, qty: String((parseInt(p.qty) || 1) + 1) } : p)) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setPriceModal(p => p ? { ...p, qty: String((parseInt(p.qty) || 1) + 1) } : p)) }} onTouchEnd={stopHold} className="w-10 h-10 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100 flex-shrink-0"><Plus size={15} /></button>
                 </div>
               </div>
             </div>
@@ -986,9 +990,9 @@ export default function PosPage() {
                     )}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
-                        <button onClick={() => updateQty(item.sku.id, item.qty - 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
+                        <button onMouseDown={e => { e.preventDefault(); startHold(() => setCart(prev => { const it = prev.find(i => i.sku.id === item.sku.id); if (!it) return prev; if (it.qty <= 1) return prev.filter(i => i.sku.id !== item.sku.id); return prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty - 1 } : i) })) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setCart(prev => { const it = prev.find(i => i.sku.id === item.sku.id); if (!it) return prev; if (it.qty <= 1) return prev.filter(i => i.sku.id !== item.sku.id); return prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty - 1 } : i) })) }} onTouchEnd={stopHold} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
                         <button onClick={() => openEditModal(item)} title="แก้ไขจำนวน" className="w-14 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 hover:bg-gray-50 hover:border-indigo-300 transition-colors">{item.qty}</button>
-                        <button onClick={() => updateQty(item.sku.id, item.qty + 1)} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
+                        <button onMouseDown={e => { e.preventDefault(); startHold(() => setCart(prev => prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty + 1 } : i))) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setCart(prev => prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty + 1 } : i))) }} onTouchEnd={stopHold} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
                       </div>
                       <p className="text-sm font-bold text-gray-900">฿{fmt(item.unitPrice * item.qty)}</p>
                     </div>
@@ -1009,7 +1013,7 @@ export default function PosPage() {
                     {discountMode === 'amount' ? '฿' : '%'}
                   </button>
                   <div className="relative w-24">
-                    <input type="number" min={0} value={discountInput} onChange={e => handleDiscountInput(e.target.value)} placeholder="0" className={`w-full rounded border border-gray-300 pl-2 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} />
+                    <input type="number" min={0} value={discountInput} onChange={e => handleDiscountInput(e.target.value)} placeholder="0" className={`w-full rounded border border-gray-300 pl-2 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield] ${inputCls}`} />
                   </div>
                 </div>
               </div>
@@ -1051,6 +1055,9 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
   const [qty, setQty] = useState('1')
   const [price, setPrice] = useState(String(sku.price))
   const [err, setErr] = useState('')
+  const bdlHoldRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const bdlStartHold = (fn: () => void) => { fn(); bdlHoldRef.current = setInterval(fn, 120) }
+  const bdlStopHold = () => { if (bdlHoldRef.current) { clearInterval(bdlHoldRef.current); bdlHoldRef.current = null } }
   const isOpen = sku.price_type === 'open'
 
   // For open bundles: default price = Σ(skus.price × qty) — real unit value
@@ -1150,16 +1157,16 @@ function BundleDetailModal({ sku, onClose, onAdd }: { sku: SkuRow; onClose: () =
               <div className="flex-1">
                 <label className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">ราคา/หน่วย</label>
                 <div className="relative mt-1"><span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-gray-400">฿</span>
-                  <input type="number" min={sku.price} max={sku.price_max ?? undefined} value={price} onChange={e => { setErr(''); setPrice(e.target.value) }} className="w-full rounded-lg border border-gray-300 pl-7 pr-2 py-2 text-sm text-right text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                  <input type="number" min={sku.price} max={sku.price_max ?? undefined} value={price} onChange={e => { setErr(''); setPrice(e.target.value) }} className="w-full rounded-lg border border-gray-300 pl-7 pr-2 py-2 text-sm text-right text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]" />
                 </div>
               </div>
             )}
             <div>
               <label className="text-[10px] font-semibold text-gray-500 uppercase tracking-wide">จำนวน</label>
               <div className="mt-1 flex items-center gap-1.5">
-                <button onClick={() => setQty(q => String(Math.max(1, (parseInt(q) || 1) - 1)))} className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Minus size={14} /></button>
-                <input type="number" min={1} value={qty} onChange={e => setQty(e.target.value)} onFocus={e => e.currentTarget.select()} className="w-14 rounded-lg border border-gray-300 px-2 py-2 text-sm text-center font-semibold text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
-                <button onClick={() => setQty(q => String((parseInt(q) || 1) + 1))} className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Plus size={14} /></button>
+                <button onMouseDown={e => { e.preventDefault(); bdlStartHold(() => setQty(q => String(Math.max(1, (parseInt(q) || 1) - 1)))) }} onMouseUp={bdlStopHold} onMouseLeave={bdlStopHold} onTouchStart={e => { e.preventDefault(); bdlStartHold(() => setQty(q => String(Math.max(1, (parseInt(q) || 1) - 1)))) }} onTouchEnd={bdlStopHold} className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Minus size={14} /></button>
+                <input type="number" min={1} value={qty} onChange={e => setQty(e.target.value)} onFocus={e => e.currentTarget.select()} className="w-14 rounded-lg border border-gray-300 px-2 py-2 text-sm text-center font-semibold text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]" />
+                <button onMouseDown={e => { e.preventDefault(); bdlStartHold(() => setQty(q => String((parseInt(q) || 1) + 1))) }} onMouseUp={bdlStopHold} onMouseLeave={bdlStopHold} onTouchStart={e => { e.preventDefault(); bdlStartHold(() => setQty(q => String((parseInt(q) || 1) + 1))) }} onTouchEnd={bdlStopHold} className="w-9 h-9 flex items-center justify-center rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-100"><Plus size={14} /></button>
               </div>
             </div>
           </div>

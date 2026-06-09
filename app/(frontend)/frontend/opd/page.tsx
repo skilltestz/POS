@@ -49,7 +49,7 @@ interface JobOrderRow {
 
 const OPD_LOOKBACK_DAYS = 7
 const PURPOSE_LABELS: Record<string, string> = {
-  receipt: 'ซื้อ (อ้างอิง Receipt)',
+  purchase: 'ซื้อ (อ้างอิง Receipt)',
   joborder: 'ทำ (อ้างอิง Job Order)',
   consult: 'ปรึกษา',
   followup: 'Follow up',
@@ -108,7 +108,7 @@ function fmtDate(dt: string | null) {
 function purposeBadge(p: string | null) {
   if (!p) return null
   const map: Record<string, { label: string; cls: string }> = {
-    receipt: { label: 'ซื้อ', cls: 'bg-blue-100 text-blue-700' },
+    purchase: { label: 'ซื้อ', cls: 'bg-blue-100 text-blue-700' },
     joborder: { label: 'ทำ', cls: 'bg-amber-100 text-amber-700' },
     consult: { label: 'ปรึกษา', cls: 'bg-purple-100 text-purple-700' },
     followup: { label: 'Follow Up', cls: 'bg-green-100 text-green-700' },
@@ -227,7 +227,7 @@ function MemberPicker({ onSelect, onClose }: {
 // ─── OPD Detail Popup ──────────────────────────────────────────────────────────
 const VOID_REASONS = ['ไม่สะดวกรอ', 'รอนานเกินไป', 'อื่นๆ'] as const
 
-const PURPOSE_KEYS = ['receipt', 'joborder', 'consult', 'followup'] as const
+const PURPOSE_KEYS = ['purchase', 'joborder', 'consult', 'followup'] as const
 
 function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUpdated, onRefresh }: {
   visit: OpdVisit
@@ -286,6 +286,7 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
         .select('id, transaction_no, invoice_no, receipt_no, total, created_at, transaction_items(id, sku_name, display_name, qty, unit_price, subtotal)')
         .eq('member_id', member.id)
         .eq('status', 'confirmed')
+        .not('receipt_no', 'is', null)
         .gte('created_at', cutoff)
         .order('created_at', { ascending: false }),
       supabase
@@ -296,6 +297,7 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
         .from('job_orders')
         .select('id, job_order_no, status, created_at, job_order_items(qty_used, service_balance(skus(name, internal_id)))')
         .eq('member_id', member.id)
+        .eq('status', 'finish')
         .gte('created_at', cutoff)
         .order('created_at', { ascending: false }),
       supabase
@@ -481,10 +483,10 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
             {/* ซื้อ — Receipt (7 days) */}
             <div className="space-y-2">
               <label className="flex items-center gap-3 cursor-pointer">
-                <input type="checkbox" checked={selected.has('receipt')} onChange={() => togglePurpose('receipt')} className="accent-blue-500 w-4 h-4" />
+                <input type="checkbox" checked={selected.has('purchase')} onChange={() => togglePurpose('purchase')} className="accent-blue-500 w-4 h-4" />
                 <span className="text-sm text-gray-800">ซื้อ (อ้างอิง Receipt — {OPD_LOOKBACK_DAYS} วันล่าสุด)</span>
               </label>
-              {selected.has('receipt') && (
+              {selected.has('purchase') && (
                 <div className="ml-7 space-y-3">
                   {loadingHistory ? (
                     <div className="flex justify-center py-3"><div className="w-4 h-4 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" /></div>
@@ -499,7 +501,7 @@ function OpdDetailPopup({ visit, member, editorUsername, onClose, onVoided, onUp
                             className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${linked ? 'bg-blue-50 hover:bg-blue-100' : 'bg-gray-50 hover:bg-gray-100'}`}>
                             <div className="flex items-center gap-3">
                               {linked ? <CheckCircle2 size={15} className="text-blue-500 flex-shrink-0" /> : <div className="w-[15px] h-[15px] rounded-full border-2 border-gray-300 flex-shrink-0" />}
-                              <span className="text-sm font-bold text-gray-900">{tx.receipt_no ?? tx.invoice_no ?? tx.transaction_no}</span>
+                              <span className="text-sm font-bold text-gray-900">{tx.receipt_no}</span>
                               <span className="text-xs text-gray-400">{fmtDate(tx.created_at)}</span>
                             </div>
                             <span className="text-sm font-semibold text-gray-700">{tx.total != null ? `฿${tx.total.toLocaleString()}` : '—'}</span>
