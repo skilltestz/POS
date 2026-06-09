@@ -138,6 +138,7 @@ export interface UserSnap {
 
 // Cart item (includes staff assignments)
 export interface CartItem {
+  lineId: string   // unique per cart line — open-price items with different prices get separate lineIds
   sku: SkuRow
   qty: number
   unitPrice: number

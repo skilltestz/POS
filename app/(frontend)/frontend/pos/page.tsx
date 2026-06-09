@@ -22,7 +22,7 @@ interface BundleCat { id: string; name: string }
 interface BundleGrp { id: string; name: string; category_id: string | null }
 interface BundleTyp { id: string; name: string; group_id: string | null }
 
-interface PriceModal { sku: SkuRow; price: string; qty: string; priceEditable: boolean; editingSkuId: string | null }
+interface PriceModal { sku: SkuRow; price: string; qty: string; priceEditable: boolean; editingLineId: string | null }
 
 // Discount caps: 100% discount = Complimentary, so a baht discount must stay
 // strictly below subtotal, and a percent discount below 100%.
@@ -317,17 +317,20 @@ export default function PosPage() {
   // Cart ops
   const addToCart = (sku: SkuRow, qty = 1, unitPrice = sku.price) => {
     setCart(prev => {
-      const idx = prev.findIndex(i => i.sku.id === sku.id)
+      // Open-price: separate line per unique (sku.id + unitPrice); fixed: merge by sku.id
+      const idx = sku.price_type === 'open'
+        ? prev.findIndex(i => i.sku.id === sku.id && i.unitPrice === unitPrice)
+        : prev.findIndex(i => i.sku.id === sku.id)
       if (idx >= 0) return prev.map((item, i) => i === idx ? { ...item, qty: item.qty + qty } : item)
-      return [...prev, { sku, qty, unitPrice, staff: [] }]
+      return [...prev, { lineId: crypto.randomUUID(), sku, qty, unitPrice, staff: [] }]
     })
   }
-  const removeFromCart = (skuId: string) => setCart(prev => prev.filter(i => i.sku.id !== skuId))
-  const updateQty = (skuId: string, qty: number) => {
-    if (qty <= 0) { removeFromCart(skuId); return }
-    setCart(prev => prev.map(i => i.sku.id === skuId ? { ...i, qty } : i))
+  const removeFromCart = (lineId: string) => setCart(prev => prev.filter(i => i.lineId !== lineId))
+  const updateQty = (lineId: string, qty: number) => {
+    if (qty <= 0) { removeFromCart(lineId); return }
+    setCart(prev => prev.map(i => i.lineId === lineId ? { ...i, qty } : i))
   }
-  const updatePrice = (skuId: string, price: number) => setCart(prev => prev.map(i => i.sku.id === skuId ? { ...i, unitPrice: price } : i))
+  const updatePrice = (lineId: string, price: number) => setCart(prev => prev.map(i => i.lineId === lineId ? { ...i, unitPrice: price } : i))
   const handleSalesApply = useCallback((byItem: SalesAssignment) => {
     setSalesAssignment(byItem)
     // Derive transaction-level primary seller: highest aggregate share across items
@@ -346,7 +349,7 @@ export default function PosPage() {
     const r4 = (n: number) => Math.round(n * 10000) / 10000
     setCart(prev => prev.map(item => {
       const lineTotal = item.unitPrice * item.qty
-      const assignment = byItem[item.sku.id]
+      const assignment = byItem[item.lineId]
       // Keep doctor + performance (staff) entries; replace only sales/agency entries from SalesAgencyModal
       const nonSalesStaff = item.staff.filter(s => s.role === 'doctor' || s.role === 'staff')
       const newStaff: CartItem['staff'] = [...nonSalesStaff]
@@ -368,16 +371,16 @@ export default function PosPage() {
   const handleSkuClick = (sku: SkuRow) => {
     if (sku.sku_kind === 'bundle') { setBundleDetailSku(sku); return }
     setPriceModalError('')
-    setPriceModal({ sku, price: String(sku.price), qty: '1', priceEditable: sku.price_type === 'open', editingSkuId: null })
+    setPriceModal({ sku, price: String(sku.price), qty: '1', priceEditable: sku.price_type === 'open', editingLineId: null })
   }
   // Re-open the modal to edit an existing cart line (qty always, price when open).
   const openEditModal = (item: CartItem) => {
     setPriceModalError('')
-    setPriceModal({ sku: item.sku, price: String(item.unitPrice), qty: String(item.qty), priceEditable: item.sku.price_type === 'open', editingSkuId: item.sku.id })
+    setPriceModal({ sku: item.sku, price: String(item.unitPrice), qty: String(item.qty), priceEditable: item.sku.price_type === 'open', editingLineId: item.lineId })
   }
   const handlePriceModalConfirm = () => {
     if (!priceModal) return
-    const { sku, priceEditable, editingSkuId } = priceModal
+    const { sku, priceEditable, editingLineId } = priceModal
     const qty = Math.max(1, parseInt(priceModal.qty) || 1)
     let price = sku.price
     if (priceEditable) {
@@ -389,9 +392,9 @@ export default function PosPage() {
         return
       }
     }
-    if (editingSkuId) {
-      updateQty(editingSkuId, qty)
-      if (priceEditable) updatePrice(editingSkuId, price)
+    if (editingLineId) {
+      updateQty(editingLineId, qty)
+      if (priceEditable) updatePrice(editingLineId, price)
     } else {
       addToCart(sku, qty, price)
     }
@@ -572,7 +575,7 @@ export default function PosPage() {
         if (bItems.length === 0) {
           // Bundle not configured — save as single row with bundle_code
           const pc = allComplimentary ? 0 : r4(cashRatio * itemNet)
-          flatRows.push({ cartSkuId: item.sku.id, skuId: item.sku.id, serviceId: item.sku.service_id, skuName: item.sku.name, displayName: item.sku.display_name ?? null, unit: item.sku.unit ?? null, skuKind: 'bundle', unitPrice: item.unitPrice, qty: item.qty, lineSubtotal: lineSubtotals[idx], itemDiscount, netAmount: itemNet, paymentCash: pc, paymentDeposit: r4(itemNet - pc), bundleId: item.sku.id, bundleCode: item.sku.service_id, categoryName: null, groupName: null, typeName: null, staff: item.staff })
+          flatRows.push({ cartSkuId: item.lineId, skuId: item.sku.id, serviceId: item.sku.service_id, skuName: item.sku.name, displayName: item.sku.display_name ?? null, unit: item.sku.unit ?? null, skuKind: 'bundle', unitPrice: item.unitPrice, qty: item.qty, lineSubtotal: lineSubtotals[idx], itemDiscount, netAmount: itemNet, paymentCash: pc, paymentDeposit: r4(itemNet - pc), bundleId: item.sku.id, bundleCode: item.sku.service_id, categoryName: null, groupName: null, typeName: null, staff: item.staff })
           return
         }
         // Distribute proportionally by weight. Fix: weight = face_value (pre-computed).
@@ -611,7 +614,7 @@ export default function PosPage() {
           const biDiscount = r4(biNet - biLineSub)
           const pc = allComplimentary ? 0 : r4(cashRatio * biNet)
           flatRows.push({
-            cartSkuId: item.sku.id,
+            cartSkuId: item.lineId,
             skuId: bi.sku_id,
             serviceId: bi.skus?.service_id ?? '',
             skuName: bi.skus?.name ?? '',
@@ -636,7 +639,7 @@ export default function PosPage() {
       } else {
         const pc = allComplimentary ? 0 : r4(cashRatio * itemNet)
         flatRows.push({
-          cartSkuId: item.sku.id,
+          cartSkuId: item.lineId,
           skuId: item.sku.id,
           serviceId: item.sku.service_id,
           skuName: item.sku.name,
@@ -974,13 +977,13 @@ export default function PosPage() {
             ) : (
               <div className="divide-y divide-gray-100">
                 {cart.map(item => (
-                  <div key={item.sku.id} className="px-4 py-3 space-y-2">
+                  <div key={item.lineId} className="px-4 py-3 space-y-2">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <p className="text-[10px] font-mono text-indigo-500">{item.sku.service_id}</p>
                         <p className="text-sm font-medium text-gray-900 leading-snug line-clamp-2">{item.sku.name}</p>
                       </div>
-                      <button onClick={() => removeFromCart(item.sku.id)} className="text-red-400 hover:text-red-600 flex-shrink-0 transition-colors mt-0.5"><X size={14} /></button>
+                      <button onClick={() => removeFromCart(item.lineId)} className="text-red-400 hover:text-red-600 flex-shrink-0 transition-colors mt-0.5"><X size={14} /></button>
                     </div>
                     {item.sku.price_type === 'open' && (
                       <button onClick={() => openEditModal(item)} className="flex items-center gap-1 text-[10px] font-medium text-amber-600 hover:text-amber-700">
@@ -990,9 +993,9 @@ export default function PosPage() {
                     )}
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
-                        <button onMouseDown={e => { e.preventDefault(); startHold(() => setCart(prev => { const it = prev.find(i => i.sku.id === item.sku.id); if (!it) return prev; if (it.qty <= 1) return prev.filter(i => i.sku.id !== item.sku.id); return prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty - 1 } : i) })) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setCart(prev => { const it = prev.find(i => i.sku.id === item.sku.id); if (!it) return prev; if (it.qty <= 1) return prev.filter(i => i.sku.id !== item.sku.id); return prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty - 1 } : i) })) }} onTouchEnd={stopHold} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
+                        <button onMouseDown={e => { e.preventDefault(); startHold(() => setCart(prev => { const it = prev.find(i => i.lineId === item.lineId); if (!it) return prev; if (it.qty <= 1) return prev.filter(i => i.lineId !== item.lineId); return prev.map(i => i.lineId === item.lineId ? { ...i, qty: i.qty - 1 } : i) })) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setCart(prev => { const it = prev.find(i => i.lineId === item.lineId); if (!it) return prev; if (it.qty <= 1) return prev.filter(i => i.lineId !== item.lineId); return prev.map(i => i.lineId === item.lineId ? { ...i, qty: i.qty - 1 } : i) })) }} onTouchEnd={stopHold} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Minus size={11} /></button>
                         <button onClick={() => openEditModal(item)} title="แก้ไขจำนวน" className="w-14 text-center text-sm font-semibold text-gray-900 border border-gray-200 rounded py-0.5 hover:bg-gray-50 hover:border-indigo-300 transition-colors">{item.qty}</button>
-                        <button onMouseDown={e => { e.preventDefault(); startHold(() => setCart(prev => prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty + 1 } : i))) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setCart(prev => prev.map(i => i.sku.id === item.sku.id ? { ...i, qty: i.qty + 1 } : i))) }} onTouchEnd={stopHold} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
+                        <button onMouseDown={e => { e.preventDefault(); startHold(() => setCart(prev => prev.map(i => i.lineId === item.lineId ? { ...i, qty: i.qty + 1 } : i))) }} onMouseUp={stopHold} onMouseLeave={stopHold} onTouchStart={e => { e.preventDefault(); startHold(() => setCart(prev => prev.map(i => i.lineId === item.lineId ? { ...i, qty: i.qty + 1 } : i))) }} onTouchEnd={stopHold} className="w-6 h-6 flex items-center justify-center rounded border border-gray-300 hover:bg-gray-100 text-gray-600"><Plus size={11} /></button>
                       </div>
                       <p className="text-sm font-bold text-gray-900">฿{fmt(item.unitPrice * item.qty)}</p>
                     </div>

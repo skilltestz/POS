@@ -55,8 +55,8 @@ function splitPool<T extends { sharePct: number; amount: number }>(rows: T[], po
 export default function SalesAgencyModal({
   cart, currentUserId, currentUsername, users, agencies, initialByItem, onApply, onClose,
 }: Props) {
-  const itemTotalOf = (skuId: string): number => {
-    const i = cart.find(c => c.sku.id === skuId)
+  const itemTotalOf = (lineId: string): number => {
+    const i = cart.find(c => c.lineId === lineId)
     return i ? round4(i.unitPrice * i.qty) : 0
   }
 
@@ -70,13 +70,13 @@ export default function SalesAgencyModal({
   const initByItem = (): SalesAssignment => {
     const result: SalesAssignment = { ...initialByItem }
     cart.forEach(item => {
-      if (!result[item.sku.id]) result[item.sku.id] = defaultAssignment(itemTotalOf(item.sku.id))
+      if (!result[item.lineId]) result[item.lineId] = defaultAssignment(itemTotalOf(item.lineId))
     })
     return result
   }
 
   const [byItem, setByItem] = useState<SalesAssignment>(initByItem)
-  const [activeItem, setActiveItem] = useState<string>(cart[0]?.sku.id ?? '')
+  const [activeItem, setActiveItem] = useState<string>(cart[0]?.lineId ?? '')
   const [activeSaleTab, setActiveSaleTab] = useState<'sale' | 'agency'>('sale')
   const [unit, setUnit] = useState<AllocationUnit>('pct')
   const [searchSale, setSearchSale] = useState('')
@@ -94,7 +94,7 @@ export default function SalesAgencyModal({
   const overCombined = combinedPct > 100 + 0.01
 
   const canSave = cart.every(item => {
-    const a = byItem[item.sku.id] ?? defaultAssignment(itemTotalOf(item.sku.id))
+    const a = byItem[item.lineId] ?? defaultAssignment(itemTotalOf(item.lineId))
     const sp = a.salespeople.reduce((s, p) => s + p.sharePct, 0)
     const ap = a.agencies.reduce((s, x) => s + x.sharePct, 0)
     return round2(sp + ap) <= 100 + 0.01
@@ -169,7 +169,7 @@ export default function SalesAgencyModal({
     if (!canSave) return
     const partials: string[] = []
     cart.forEach(item => {
-      const a = byItem[item.sku.id] ?? defaultAssignment(itemTotalOf(item.sku.id))
+      const a = byItem[item.lineId] ?? defaultAssignment(itemTotalOf(item.lineId))
       const sp = a.salespeople.reduce((s, p) => s + p.sharePct, 0)
       const ap = a.agencies.reduce((s, p) => s + p.sharePct, 0)
       const combined = round2(sp + ap)
@@ -239,14 +239,14 @@ export default function SalesAgencyModal({
         {/* Item tabs */}
         <div className="flex overflow-x-auto border-b flex-shrink-0 bg-gray-50">
           {cart.map(item => {
-            const a = byItem[item.sku.id] ?? defaultAssignment(itemTotalOf(item.sku.id))
+            const a = byItem[item.lineId] ?? defaultAssignment(itemTotalOf(item.lineId))
             const hasSale = a.salespeople.length > 0
             const hasAgency = a.agencies.length > 0
             return (
-              <button key={item.sku.id}
-                onClick={() => { setActiveItem(item.sku.id); setSearchSale(''); setSearchAgency('') }}
+              <button key={item.lineId}
+                onClick={() => { setActiveItem(item.lineId); setSearchSale(''); setSearchAgency('') }}
                 className={`flex-shrink-0 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors max-w-[160px] truncate ${
-                  activeItem === item.sku.id ? 'border-indigo-600 text-indigo-600 bg-white' : 'border-transparent text-gray-500 hover:text-gray-700'
+                  activeItem === item.lineId ? 'border-indigo-600 text-indigo-600 bg-white' : 'border-transparent text-gray-500 hover:text-gray-700'
                 }`}
                 title={item.sku.name}>
                 {item.sku.name}
