@@ -35,22 +35,6 @@ const KIND_TABS: { key: KindFilter; label: string }[] = [
   { key: 'bundle', label: 'Bundle' },
 ]
 
-async function generateTxNo(sb: ReturnType<typeof createClient>, branchCode: string) {
-  const now = new Date()
-  const prefix = `TX${branchCode}${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-  const { data, error } = await sb.rpc('next_sequence', { p_key: prefix })
-  if (error) throw error
-  return `${prefix}${String(data).padStart(5, '0')}`
-}
-
-async function generateContractNo(sb: ReturnType<typeof createClient>, branchCode: string, isComplimentary: boolean) {
-  const now = new Date()
-  const contractPrefix = isComplimentary ? 'CP' : 'CC'
-  const prefix = `${contractPrefix}${branchCode}${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-  const { data, error } = await sb.rpc('next_sequence', { p_key: prefix })
-  if (error) throw error
-  return `${prefix}${String(data).padStart(5, '0')}`
-}
 
 function isLive(sku: Tables<'skus'>) {
   if (!sku.is_active || !sku.is_visible) return false
@@ -496,21 +480,8 @@ export default function PosPage() {
     let username = ''
     if (userId) { const { data: u } = await sb.from('users').select('username, full_name').eq('id', userId).single(); username = u?.username ?? ''; if (u?.full_name && !txSellerName) setTxSellerName(u.full_name) }
 
-    const txNo = await generateTxNo(sb, selectedBranch.code)
     const allComplimentary = paymentLines.every(l => l.isComplimentary)
-    const contractNo = await generateContractNo(sb, selectedBranch.code, allComplimentary)
     const payMethod = allComplimentary ? 'complimentary' : paymentLines.length === 1 ? paymentLines[0].channelType : 'mixed'
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: tx, error: txErr } = await (sb as any).from('transactions').insert({
-      transaction_no: txNo, contract_no: contractNo,
-      member_id: selectedMember.id, branch_id: selectedBranch.id,
-      created_by: userId, created_by_username: username,
-      seller_id: txSellerId ?? userId, seller_name: txSellerName || username,
-      subtotal, discount: -discount, total,
-      payment_method: payMethod,
-      notes: notes.trim() || null, status: 'pending_approval',
-    }).select().single()
-    if (txErr || !tx) { handleDbError(txErr ?? 'บันทึกไม่สำเร็จ', 'บันทึก Transaction'); setError(txErr?.message ?? 'บันทึกไม่สำเร็จ'); setSaving(false); return }
 
     const r4 = (n: number) => Math.round(n * 10000) / 10000
     const round6 = (n: number) => Math.round(n * 1e6) / 1e6
@@ -665,37 +636,9 @@ export default function PosPage() {
       }
     })
 
-    const { data: insertedItems, error: itemErr } = await sb.from('transaction_items').insert(
-      flatRows.map(fr => ({
-        transaction_id: tx.id,
-        sku_id: fr.skuId,
-        service_id: fr.serviceId,
-        sku_name: fr.skuName,
-        display_name: fr.displayName,
-        unit: fr.unit,
-        sku_kind: fr.skuKind,
-        unit_price: fr.unitPrice,
-        qty: fr.qty,
-        subtotal: fr.lineSubtotal,
-        item_discount: fr.itemDiscount,
-        net_amount: fr.netAmount,
-        payment_cash: fr.paymentCash,
-        payment_deposit: fr.paymentDeposit,
-        cash_ratio: cashRatio,
-        bundle_id: fr.bundleId,
-        bundle_code: fr.bundleCode,
-        category_name: fr.categoryName,
-        group_name: fr.groupName,
-        type_name: fr.typeName,
-      }))
-    ).select('id')
-    if (itemErr) { handleDbError(itemErr, 'บันทึก Items'); setError(itemErr.message); setSaving(false); return }
-
-    // Item staff — fallback to creator (username) as 100% seller when no sales staff assigned
-    const staffRows: { transaction_item_id: string; role: string; staff_id: string | null; agency_id: string | null; staff_name: string; share_pct: number; amount_thb: number }[] = []
-    flatRows.forEach((fr, idx) => {
-      const itemId = insertedItems?.[idx]?.id
-      if (!itemId) return
+    // Build staff per flat item (same logic; no item UUID needed — nested in payload)
+    interface StaffEntry { role: string; staff_id: string | null; agency_id: string | null; staff_name: string; share_pct: number; amount_thb: number }
+    const computedStaff: StaffEntry[][] = flatRows.map(fr => {
       const eligible = fr.staff.filter(s => s.staffId || s.staffName || s.agencyId)
       const hasSales = eligible.some(s => s.role === 'sales')
       const salesExplicitlySet = fr.cartSkuId in salesAssignment
@@ -704,72 +647,93 @@ export default function PosPage() {
       }
       const byRole = new Map<string, typeof eligible>()
       eligible.forEach(s => { const a = byRole.get(s.role) ?? []; a.push(s); byRole.set(s.role, a) })
+      const entries: StaffEntry[] = []
       byRole.forEach(group => {
         const sumPct = group.reduce((sum, s) => sum + s.sharePct, 0)
         const amts = group.map(s => r4(fr.netAmount * s.sharePct / 100))
         if (Math.abs(sumPct - 100) < 0.01 && group.length > 0) {
-          const sumExceptLast = amts.slice(0, -1).reduce((a, b) => a + b, 0)
-          amts[amts.length - 1] = r4(fr.netAmount - sumExceptLast)
+          const sumExL = amts.slice(0, -1).reduce((a, b) => a + b, 0)
+          amts[amts.length - 1] = r4(fr.netAmount - sumExL)
         }
         group.forEach((s, i) => {
-          staffRows.push({ transaction_item_id: itemId, role: s.role, staff_id: s.staffId ?? null, agency_id: s.agencyId ?? null, staff_name: s.staffName, share_pct: s.sharePct, amount_thb: amts[i] })
+          entries.push({ role: s.role, staff_id: s.staffId ?? null, agency_id: s.agencyId ?? null, staff_name: s.staffName, share_pct: s.sharePct, amount_thb: amts[i] })
         })
       })
+      return entries
     })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if (staffRows.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: e } = await (sb as any).from('transaction_item_staff').insert(staffRows)
-      if (handleDbError(e, 'บันทึก Item Staff')) { setSaving(false); return }
-    }
 
-    if (branchSplits.length > 0) {
-      // Normalize amounts from share_pct against the final transaction total.
-      // Last row absorbs any rounding remainder.
+    // Branch splits payload
+    const branchPayload = branchSplits.length > 0 ? (() => {
       const computed = branchSplits.map(s => ({ ...s, amount: r4(total * s.sharePct / 100) }))
-      const sumExceptLast = computed.slice(0, -1).reduce((a, b) => a + b.amount, 0)
+      const sumExL = computed.slice(0, -1).reduce((a, b) => a + b.amount, 0)
       const sumAllPct = computed.reduce((a, b) => a + b.sharePct, 0)
-      if (Math.abs(sumAllPct - 100) < 0.01 && computed.length > 0) {
-        computed[computed.length - 1].amount = r4(total - sumExceptLast)
-      }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: e } = await (sb as any).from('transaction_branches').insert(computed.map(s => ({
-        transaction_id: tx.id,
-        branch_id: s.branchId,
-        branch_name: s.branchName,
-        branch_code: s.branchCode,
-        share_pct: s.sharePct,
-        amount_thb: s.amount,
-      })))
-      if (handleDbError(e, 'บันทึก Branch Splits')) { setSaving(false); return }
+      if (Math.abs(sumAllPct - 100) < 0.01 && computed.length > 0) computed[computed.length - 1].amount = r4(total - sumExL)
+      return computed.map(s => ({ branch_id: s.branchId, branch_name: s.branchName, branch_code: s.branchCode, share_pct: s.sharePct, amount_thb: s.amount }))
+    })() : []
+
+    const res = await fetch('/api/pos/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        idempotency_key: `pos-${userId ?? 'anon'}-${Date.now()}`,
+        branch_code: selectedBranch.code,
+        is_complimentary: allComplimentary,
+        header: {
+          member_id: selectedMember.id,
+          branch_id: selectedBranch.id,
+          created_by: userId,
+          created_by_username: username,
+          seller_id: txSellerId ?? userId,
+          seller_name: txSellerName || username,
+          subtotal,
+          discount: -discount,
+          total,
+          payment_method: payMethod,
+          notes: notes.trim() || null,
+        },
+        items: flatRows.map((fr, idx) => ({
+          sku_id: fr.skuId,
+          service_id: fr.serviceId,
+          sku_name: fr.skuName,
+          display_name: fr.displayName,
+          unit: fr.unit,
+          sku_kind: fr.skuKind,
+          unit_price: fr.unitPrice,
+          qty: fr.qty,
+          subtotal: fr.lineSubtotal,
+          item_discount: fr.itemDiscount,
+          net_amount: fr.netAmount,
+          payment_cash: fr.paymentCash,
+          payment_deposit: fr.paymentDeposit,
+          cash_ratio: cashRatio,
+          bundle_id: fr.bundleId,
+          bundle_code: fr.bundleCode,
+          category_name: fr.categoryName,
+          group_name: fr.groupName,
+          type_name: fr.typeName,
+          staff: computedStaff[idx],
+        })),
+        branches: branchPayload,
+        consult: consultEntries.filter(c => !!c.staffId).map(c => ({ staff_id: c.staffId, staff_name: c.staffName, share_pct: c.sharePct })),
+        payments: paymentLines.map(l => ({
+          payment_channel_id: l.channelId || null,
+          channel_name: l.channelName,
+          channel_type: l.channelType,
+          sub_type: l.subType || null,
+          amount: l.amount,
+          is_complimentary: l.isComplimentary,
+          complimentary_type_id: l.complimentaryTypeId || null,
+          complimentary_type_name: l.complimentaryTypeName || null,
+        })),
+      }),
+    })
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({ error: 'บันทึกไม่สำเร็จ' }))
+      setError(e.error ?? 'บันทึกไม่สำเร็จ')
+      setSaving(false); return
     }
-
-    const consultRows = consultEntries.filter(c => !!c.staffId).map(c => ({
-      transaction_id: tx.id,
-      staff_id: c.staffId,
-      staff_name: c.staffName,
-      share_pct: c.sharePct,
-    }))
-    if (consultRows.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error: e } = await (sb as any).from('transaction_consult').insert(consultRows)
-      if (handleDbError(e, 'บันทึก Consult')) { setSaving(false); return }
-    }
-
-    const { error: payErr } = await sb.from('transaction_payments').insert(paymentLines.map(l => ({
-      transaction_id: tx.id,
-      payment_channel_id: l.channelId || null,
-      channel_name: l.channelName,
-      channel_type: l.channelType,
-      sub_type: l.subType || null,
-      amount: l.amount,
-      is_complimentary: l.isComplimentary,
-      complimentary_type_id: l.complimentaryTypeId || null,
-      complimentary_type_name: l.complimentaryTypeName || null,
-    })))
-    if (handleDbError(payErr, 'บันทึก Payments')) { setSaving(false); return }
-
-    setSavedTx({ contractNo, total, memberName: `${selectedMember.first_name} ${selectedMember.last_name}` })
+    const result = await res.json()
+    setSavedTx({ contractNo: result.contract_no, total, memberName: `${selectedMember.first_name} ${selectedMember.last_name}` })
     } catch (err) {
       handleDbError(err, 'บันทึกการขาย')
     } finally {

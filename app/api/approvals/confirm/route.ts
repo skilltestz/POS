@@ -107,15 +107,6 @@ export async function POST(request: NextRequest) {
 
   const allItems = txData.transaction_items ?? []
   // unit_value = net_amount / qty — net_amount already reflects discount allocation per item.
-  // Keep full precision: service_balance.unit_value is numeric(18,6), so the DB retains 6dp.
-  // Rounding to 2dp here would make unit_value × qty drift from net_amount when the patient
-  // redeems sessions later (e.g. 100/3 → 33.33 × 3 = 99.99, losing ฿0.01).
-  const getUnitValue = (item: TxItem): number => {
-    const net = item.net_amount > 0 ? item.net_amount : item.subtotal
-    const qty = item.qty > 0 ? item.qty : 1
-    return net / qty
-  }
-
   // Determine receipt prefix from payments
   const { data: payments } = await supabase
     .from('transaction_payments')
@@ -166,46 +157,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Transaction already confirmed' }, { status: 409 })
   }
 
-  // Populate service_balance and deposit_wallets per item
+  // Populate service_balance atomically via RPC (ON CONFLICT DO NOTHING = idempotent)
   const items = txData.transaction_items ?? []
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await (admin as any).rpc('rpc_populate_service_balance', {
+    p_transaction_id: transaction_id,
+    p_member_id: txData.member_id,
+  })
 
+  // Wallet top-up for deposit items only
   for (const item of items) {
-    if (item.sku_kind === 'service') {
-      const unitValue = getUnitValue(item)
-      await supabase.from('service_balance').insert({
-        member_id: txData.member_id,
-        transaction_id,
-        sku_id: item.sku_id,
-        bundle_id: item.bundle_id ?? null,
-        qty_total: item.qty,
-        qty_used: 0,
-        qty_locked: 0,
-        unit_value: unitValue,
-      })
-
-    } else if (item.sku_kind === 'bundle') {
-      // Expand bundle into individual child service rows
-      const { data: bundleItems } = await supabase
-        .from('bundle_items')
-        .select('sku_id, qty, face_value, bundle_id')
-        .eq('bundle_id', item.sku_id)
-
-      if (bundleItems && bundleItems.length > 0) {
-        const rows = bundleItems.map(bi => ({
-          member_id: txData.member_id,
-          transaction_id,
-          sku_id: bi.sku_id,
-          bundle_id: bi.bundle_id,
-          qty_total: bi.qty * item.qty,
-          qty_used: 0,
-          qty_locked: 0,
-          unit_value: bi.face_value ?? 0,
-        }))
-        await supabase.from('service_balance').insert(rows)
-      }
-
-    } else if (item.sku_kind === 'deposit') {
-      // Top-up: use SKU received_value if set, else net_amount (already discount-adjusted per item)
+    if (item.sku_kind === 'deposit') {
       const { data: skuRow } = await supabase
         .from('skus')
         .select('received_value')
@@ -217,14 +179,12 @@ export async function POST(request: NextRequest) {
         ? Math.round(skuRow.received_value * item.qty * 100) / 100
         : Math.round(rawNet * 100) / 100
 
-      // Atomic upsert via RPC: INSERT ON CONFLICT (member_id) on deposit_wallets + credit log
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (admin as any).rpc('rpc_wallet_topup', {
         p_member_id: txData.member_id,
         p_transaction_id: transaction_id,
         p_amount: topUpAmount,
       })
-      // sku_kind='product' → skip
     }
   }
 

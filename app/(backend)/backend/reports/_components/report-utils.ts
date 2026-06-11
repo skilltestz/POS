@@ -1,3 +1,35 @@
+import { useMemo, useState } from 'react'
+
+export type SortDir = 'asc' | 'desc'
+
+export function useTableSort<T>(rows: T[], initialKey: keyof T | null = null, initialDir: SortDir = 'desc') {
+  const [sortKey, setSortKey] = useState<keyof T | null>(initialKey)
+  const [sortDir, setSortDir] = useState<SortDir>(initialDir)
+
+  const toggleSort = (key: keyof T) => {
+    if (sortKey === key) { setSortDir(d => d === 'asc' ? 'desc' : 'asc') }
+    else { setSortKey(key); setSortDir('asc') }
+  }
+
+  const sorted = useMemo(() => {
+    if (!sortKey) return rows
+    const copy = [...rows]
+    copy.sort((a, b) => {
+      const av = a[sortKey], bv = b[sortKey]
+      if (av == null && bv == null) return 0
+      if (av == null) return 1
+      if (bv == null) return -1
+      let cmp: number
+      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv
+      else cmp = String(av).localeCompare(String(bv), 'th')
+      return sortDir === 'asc' ? cmp : -cmp
+    })
+    return copy
+  }, [rows, sortKey, sortDir])
+
+  return { sorted, sortKey, sortDir, toggleSort }
+}
+
 export function currentMonthRange() {
   const now = new Date()
   const y = now.getFullYear()

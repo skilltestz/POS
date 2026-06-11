@@ -1,14 +1,15 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
-import ReportShell, { Th, Td } from '../../_components/ReportShell'
+import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import {
   currentMonthRange, fmt, fmtDate, toISO,
   cashRatio, itemPerformanceValue, type PaymentForRatio,
+  useTableSort,
 } from '../../_components/report-utils'
 
 interface RawStaff {
@@ -74,6 +75,17 @@ export default function SaleCounselorReportPage() {
   const [searching, setSearching] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [searched, setSearched] = useState(false)
+  const [staffFilter, setStaffFilter] = useState<string>('')
+
+  const staffOptions = useMemo(
+    () => [...new Set(rows.map(r => r.staff_name))].sort((a, b) => a.localeCompare(b, 'th')),
+    [rows],
+  )
+  const filtered = useMemo(
+    () => staffFilter ? rows.filter(r => r.staff_name === staffFilter) : rows,
+    [rows, staffFilter],
+  )
+  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(filtered, 'created_at', 'desc')
 
   const handleSearch = async () => {
     setSearching(true)
@@ -96,6 +108,7 @@ export default function SaleCounselorReportPage() {
         )
       `)
       .eq('status', 'confirmed')
+      .like('contract_no', 'CC%')
       .gte('created_at', toISO(dateFrom))
       .lte('created_at', toISO(dateTo, true))
       .order('created_at', { ascending: false })
@@ -142,7 +155,7 @@ export default function SaleCounselorReportPage() {
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = rows.map(r => ({
+      const exportData = sorted.map(r => ({
         'วันที่คีย์': fmtDate(r.created_at),
         'เลขที่ธุรกรรม': r.transaction_no,
         'เลขที่ใบเสร็จ': r.receipt_no ?? '',
@@ -165,7 +178,7 @@ export default function SaleCounselorReportPage() {
     }
   }
 
-  const total = rows.reduce((s, r) => s + r.value, 0)
+  const total = filtered.reduce((s, r) => s + r.value, 0)
 
   return (
     <ReportShell
@@ -179,28 +192,35 @@ export default function SaleCounselorReportPage() {
       searching={searching}
       onExport={handleExport}
       exporting={exporting}
-      rowCount={rows.length}
+      rowCount={filtered.length}
       searched={searched}
+      filters={
+        <select value={staffFilter} onChange={e => setStaffFilter(e.target.value)}
+          className="text-xs text-gray-900 border border-gray-300 rounded-lg px-2 py-1.5 bg-white">
+          <option value="">พนักงานขายทั้งหมด</option>
+          {staffOptions.map(s => <option key={s} value={s}>{s}</option>)}
+        </select>
+      }
     >
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-200">
-            <Th>วันที่คีย์</Th>
-            <Th>เลขที่ธุรกรรม</Th>
+            <SortableTh active={sortKey === 'created_at'} dir={sortDir} onClick={() => toggleSort('created_at')}>วันที่คีย์</SortableTh>
+            <SortableTh active={sortKey === 'transaction_no'} dir={sortDir} onClick={() => toggleSort('transaction_no')}>เลขที่ธุรกรรม</SortableTh>
             <Th>เลขที่ใบเสร็จ</Th>
-            <Th>รหัสสมาชิก</Th>
-            <Th>พนักงานขาย/Agency</Th>
-            <Th>Category</Th>
+            <SortableTh active={sortKey === 'member_code'} dir={sortDir} onClick={() => toggleSort('member_code')}>รหัสสมาชิก</SortableTh>
+            <SortableTh active={sortKey === 'staff_name'} dir={sortDir} onClick={() => toggleSort('staff_name')}>พนักงานขาย/Agency</SortableTh>
+            <SortableTh active={sortKey === 'category_name'} dir={sortDir} onClick={() => toggleSort('category_name')}>Category</SortableTh>
             <Th>Group</Th>
             <Th>Type</Th>
             <Th>Bundle Code</Th>
             <Th>Service ID</Th>
-            <Th>Service Name</Th>
-            <Th>Performance เงินสด</Th>
+            <SortableTh active={sortKey === 'service_name'} dir={sortDir} onClick={() => toggleSort('service_name')}>Service Name</SortableTh>
+            <SortableTh active={sortKey === 'value'} dir={sortDir} onClick={() => toggleSort('value')}>Performance เงินสด</SortableTh>
           </tr>
         </thead>
         <tbody>
-          {rows.map(r => (
+          {sorted.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.transaction_no}</Td>

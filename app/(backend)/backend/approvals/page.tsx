@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { ClipboardCheck, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, CalendarClock, X } from 'lucide-react'
+import { ClipboardCheck, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, CalendarClock, X, RefreshCw } from 'lucide-react'
 import { loadUserPermissions, can, BACKEND_FEATURES, type AnyFeature } from '@/lib/permissions'
 import type { Tables } from '@/types/database'
 
@@ -304,6 +304,16 @@ export default function ApprovalsPage() {
         <div>
           <h1 className="text-xl font-bold text-gray-900">อนุมัติรายการขาย</h1>
           <p className="text-sm text-gray-500 mt-0.5">รายการที่รอการอนุมัติจากผู้มีสิทธิ์</p>
+        </div>
+        <div className="ml-auto">
+          <button
+            onClick={() => load()}
+            disabled={loading}
+            className="flex items-center gap-1.5 rounded-xl border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 transition-colors"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            รีเฟรช
+          </button>
         </div>
       </div>
 

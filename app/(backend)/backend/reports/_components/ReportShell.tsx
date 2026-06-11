@@ -1,6 +1,6 @@
 'use client'
 
-import { Download, Loader2, Search, FileBarChart } from 'lucide-react'
+import { Download, Loader2, Search, FileBarChart, ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react'
 
 export interface ReportShellProps {
   title: string
@@ -15,6 +15,7 @@ export interface ReportShellProps {
   exporting: boolean
   rowCount: number
   searched: boolean
+  filters?: React.ReactNode
   children: React.ReactNode
 }
 
@@ -22,6 +23,20 @@ export function Th({ children }: { children: React.ReactNode }) {
   return (
     <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap bg-gray-50">
       {children}
+    </th>
+  )
+}
+
+export function SortableTh({ children, active, dir, onClick }: {
+  children: React.ReactNode; active?: boolean; dir?: 'asc' | 'desc'; onClick?: () => void
+}) {
+  return (
+    <th onClick={onClick}
+      className="px-3 py-2.5 text-left text-[10px] font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap bg-gray-50 cursor-pointer select-none hover:bg-gray-100">
+      <span className="inline-flex items-center gap-1">
+        {children}
+        {active ? (dir === 'asc' ? <ChevronUp size={11} /> : <ChevronDown size={11} />) : <ChevronsUpDown size={11} className="text-gray-300" />}
+      </span>
     </th>
   )
 }
@@ -42,6 +57,7 @@ export default function ReportShell({
   onSearch, searching,
   onExport, exporting,
   rowCount, searched,
+  filters,
   children,
 }: ReportShellProps) {
   return (
@@ -81,6 +97,8 @@ export default function ReportShell({
             {searching ? <Loader2 size={12} className="animate-spin" /> : <Search size={12} />}
             Search
           </button>
+
+          {filters && <div className="flex items-center gap-2">{filters}</div>}
 
           <div className="flex-1" />
 
