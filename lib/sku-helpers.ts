@@ -30,14 +30,14 @@ async function nextCode(
     .from(table)
     .select(field)
     .like(field, `${prefix}%`)
-    .order(field, { ascending: false })
-    .limit(1)
 
   if (!data || data.length === 0) return `${prefix}1`
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const row = data[0] as any
-  const lastNum = parseInt((row[field] as string).replace(prefix, '')) || 0
-  return `${prefix}${lastNum + 1}`
+  const max = (data as any[]).reduce((m, row) => {
+    const num = parseInt((row[field] as string).replace(prefix, '')) || 0
+    return Math.max(m, num)
+  }, 0)
+  return `${prefix}${max + 1}`
 }
 
 export async function generateCategoryCode(supabase: SupabaseClient, kind: SkuKind) {

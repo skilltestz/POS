@@ -1,5 +1,43 @@
 # Clinic-CRM — Import Dependency Graph
-Updated: 2026-06-02 (rev 6)
+Updated: 2026-06-10 (rev 7)
+
+## New in rev 7 (2026-06-10)
+```
+lib/member-helpers.ts
+  → @supabase/supabase-js [ext]
+
+lib/member-form-shared.tsx
+  → react [ext]
+
+lib/import-helpers.ts
+  → xlsx [ext]
+
+app/(backend)/backend/import/hn/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → lib/member-helpers.ts
+  → lib/import-helpers.ts
+
+app/(backend)/backend/import/service-type/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → lib/sku-helpers.ts
+  → lib/import-helpers.ts
+
+app/(frontend)/frontend/customers/StorageDataModal.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → types/database.ts
+
+app/(frontend)/frontend/customers/page.tsx (updated)
+  → app/(frontend)/frontend/customers/StorageDataModal.tsx (added)
+  → lib/permissions.ts (CUSTOMERS_STORAGE added)
+
+app/(frontend)/frontend/members/new/page.tsx (updated)
+  → lib/member-helpers.ts (replaces local buildDatePrefix + generateMemberCode)
+  → lib/member-form-shared.tsx
+```
+Backend layout updated: `buildImportNav` section added.
 
 ## New in rev 6 (2026-06-02)
 ```
@@ -345,13 +383,17 @@ app/api/job-orders/[id]/route.ts
 
 | File | Imported by |
 |------|-------------|
-| `lib/supabase-browser.ts` | All page files, all POS modals, branch-context, CommissionModal (~35+) |
-| `lib/supabase-server.ts` | All API routes (6) |
+| `lib/supabase-browser.ts` | All page files, all POS modals, branch-context, CommissionModal, import pages, StorageDataModal (~40+) |
+| `lib/supabase-server.ts` | All API routes (7) |
 | `app/(frontend)/frontend/pos/pos-types.ts` | pos/page.tsx + 6 POS components (7) |
-| `lib/permissions.ts` | (backend)/layout, (frontend)/layout, users/page, select-portal, job-orders/page, API routes (confirm, job-orders x2) → 8 |
+| `lib/permissions.ts` | (backend)/layout, (frontend)/layout, users/page, select-portal, job-orders/page, customers/page, API routes → 9 |
 | `lib/branch-context.tsx` | (backend)/layout, (frontend)/layout, dashboard, customers, job-orders, pos/page → 6 |
-| `lib/sku-helpers.ts` | skus/[kind]/page, skus/[kind]/new/page → 2 |
-| `types/database.ts` | pos-types.ts, branch-context.tsx → 2 |
+| `lib/sku-helpers.ts` | skus/[kind]/page, skus/[kind]/new/page, import/service-type → 3 |
+| `lib/alert-context.tsx` | All pages that do DB ops (~40+) |
+| `lib/import-helpers.ts` | import/hn, import/service-type → 2 |
+| `lib/member-helpers.ts` | members/new, import/hn → 2 |
+| `lib/member-form-shared.tsx` | members/new → 1 |
+| `types/database.ts` | pos-types.ts, branch-context.tsx, StorageDataModal → 3 |
 
 ---
 

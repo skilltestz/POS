@@ -100,7 +100,7 @@ function buildProductNav(perms: Set<AnyFeature>): NavSection[] {
         {
           label: 'จัดการ Bundle',
           items: [
-            { label: 'Bundle Management', href: '/backend/bundle' },
+            { label: 'Bundle Management', href: '/backend/bundle/management' },
           ],
         },
         {

@@ -68,17 +68,14 @@ Before editing any file, read the mapping docs to locate the exact file. Do NOT 
 
 | Map file | Use for |
 |----------|---------|
-| `codebase_map.txt` | Quick lookup: file path → purpose, exports, DB tables touched |
-| `codebase_map.md` | Deep reference: interfaces, save flows, DB schema notes |
+| `codebase_map.md` | Quick lookup + DB schema + detailed flow notes (all-in-one) |
 | `codebase_graph.md` | Tracing imports: what imports what, fan-out table |
-| `files_structure.txt` | Visual directory tree with one-line annotations |
 
 ### Workflow
-1. Read `codebase_map.txt` first — find the exact file path
-2. Read `codebase_map.md` only if you need interface details or DB schema
-3. Read `codebase_graph.md` only if you need to trace imports or understand side-effects
-4. Then read only the specific source file(s) identified — nothing else
-5. After adding/moving files, update all 4 map files to stay current
+1. Read `codebase_map.md` first — find the exact file path, exports, DB tables, and flow notes
+2. Read `codebase_graph.md` only if you need to trace imports or understand side-effects
+3. Then read only the specific source file(s) identified — nothing else
+4. After adding/moving files, update both map files to stay current
 
 ## graphify
 
