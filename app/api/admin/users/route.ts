@@ -79,8 +79,8 @@ export async function POST(request: NextRequest) {
   if (username.trim().length < 5) {
     return NextResponse.json({ error: 'Username ต้องมีอย่างน้อย 5 ตัวอักษร' }, { status: 400 })
   }
-  if (password.length < 7) {
-    return NextResponse.json({ error: 'Password ต้องมีอย่างน้อย 7 ตัวอักษร' }, { status: 400 })
+  if (password.length < 6) {
+    return NextResponse.json({ error: 'Password ต้องมีอย่างน้อย 6 ตัวอักษร' }, { status: 400 })
   }
 
   const admin = createAdminClient()

@@ -114,31 +114,42 @@ export default function DashboardCanvasConfigurator({ userId, username, onClose,
 
   const save = async () => {
     setSaving(true); setError('')
-    const sb = createClient()
 
-    const { error: uErr } = await sb.from('users').update({ role_id: roleId || null }).eq('id', userId)
-    if (handleDbError(uErr, 'บันทึก Role')) { setSaving(false); return }
-
-    const { error: ovDelErr } = await sb.from('user_dashboard_overrides').delete().eq('user_id', userId)
-    if (handleDbError(ovDelErr, 'ลบ Override เดิม')) { setSaving(false); return }
-    if (allowedDashboardIds.size > 0) {
-      const rows = Array.from(allowedDashboardIds).map(did => ({ user_id: userId, dashboard_id: did }))
-      const { error: ovInsErr } = await sb.from('user_dashboard_overrides').insert(rows)
-      if (handleDbError(ovInsErr, 'บันทึก Override')) { setSaving(false); return }
-    }
-
-    const { error: layoutDelErr } = await sb.from('user_dashboard_layouts').delete().eq('user_id', userId)
-    if (handleDbError(layoutDelErr, 'ลบ Layout เดิม')) { setSaving(false); return }
-    if (canvas.length > 0) {
-      const rows = canvas.map((c, i) => ({ user_id: userId, dashboard_id: c.dashboardId, sort_order: i }))
-      const { error: layoutInsErr } = await sb.from('user_dashboard_layouts').insert(rows)
-      if (handleDbError(layoutInsErr, 'บันทึก Canvas Layout')) { setSaving(false); return }
-    }
-
+    // Writes target another user's rows — must go through the admin API (service role),
+    // direct browser writes are blocked by RLS on user_dashboard_overrides/layouts.
+    const res = await fetch('/api/admin/dashboard-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId,
+        roleId: roleId || null,
+        allowedDashboardIds: Array.from(allowedDashboardIds),
+        canvas: canvas.map((c, i) => ({ dashboardId: c.dashboardId, sortOrder: i })),
+      }),
+    })
+    const data = await res.json()
     setSaving(false)
+    if (!res.ok) {
+      handleDbError({ message: data.error ?? 'Unknown error' }, 'บันทึกตั้งค่า Dashboard')
+      setError(data.error ?? 'บันทึกไม่สำเร็จ')
+      return
+    }
+
     onSaved?.()
     onClose()
   }
+
+  const selectAllPool = () => {
+    setAllowedDashboardIds(new Set(poolDashboards.map(d => d.id)))
+  }
+  const deselectAllPool = () => {
+    setAllowedDashboardIds(new Set())
+    setCanvas([])
+  }
+  const addAllToCanvas = () => {
+    setCanvas(c => [...c, ...availableToAdd.map(d => ({ dashboardId: d.id, name: d.name, key: d.dashboard_key }))])
+  }
+  const clearCanvas = () => setCanvas([])
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -156,7 +167,21 @@ export default function DashboardCanvasConfigurator({ userId, username, onClose,
         ) : (
           <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
             <div>
-              <label className="text-xs font-semibold text-gray-700 uppercase block mb-2">Phase A — Role + Dashboard</label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-semibold text-gray-700 uppercase">Phase A — Role + Dashboard</label>
+                {roleId && poolDashboards.length > 0 && (
+                  <div className="flex gap-1.5">
+                    <button onClick={selectAllPool}
+                      className="rounded-md border border-indigo-200 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors">
+                      เลือกทั้งหมด
+                    </button>
+                    <button onClick={deselectAllPool}
+                      className="rounded-md border border-gray-200 px-2.5 py-1 text-[11px] font-semibold text-gray-500 hover:bg-gray-50 transition-colors">
+                      เอาออกทั้งหมด
+                    </button>
+                  </div>
+                )}
+              </div>
               <select value={roleId} onChange={e => onRoleChange(e.target.value)}
                 className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm text-gray-900 mb-3 focus:outline-none focus:ring-2 focus:ring-indigo-500">
                 <option value="">— เลือก Role —</option>
@@ -187,7 +212,15 @@ export default function DashboardCanvasConfigurator({ userId, username, onClose,
               <label className="text-xs font-semibold text-gray-700 uppercase block mb-2">Phase B — Canvas Layout (sort order)</label>
               <div className="grid grid-cols-2 gap-3">
                 <div className="border border-gray-200 rounded-md bg-gray-50">
-                  <div className="px-3 py-2 border-b text-xs font-semibold text-gray-600 uppercase">พร้อมเพิ่ม</div>
+                  <div className="px-3 py-2 border-b text-xs font-semibold text-gray-600 uppercase flex items-center justify-between">
+                    พร้อมเพิ่ม
+                    {availableToAdd.length > 0 && (
+                      <button onClick={addAllToCanvas}
+                        className="rounded-md border border-indigo-200 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors normal-case">
+                        เพิ่มทั้งหมด
+                      </button>
+                    )}
+                  </div>
                   <div className="divide-y divide-gray-100 max-h-56 overflow-y-auto">
                     {availableToAdd.length === 0 ? (
                       <p className="text-xs text-gray-400 italic px-3 py-4 text-center">ไม่มี dashboard ให้เพิ่ม</p>
@@ -205,7 +238,16 @@ export default function DashboardCanvasConfigurator({ userId, username, onClose,
                 </div>
                 <div className="border-2 border-dashed border-indigo-200 rounded-md bg-indigo-50/30">
                   <div className="px-3 py-2 border-b border-indigo-100 text-xs font-semibold text-indigo-700 uppercase flex items-center justify-between">
-                    Canvas <span className="text-indigo-500">{canvas.length} ชิ้น</span>
+                    Canvas
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-indigo-500">{canvas.length} ชิ้น</span>
+                      {canvas.length > 0 && (
+                        <button onClick={clearCanvas}
+                          className="rounded-md border border-red-200 px-2 py-0.5 text-[11px] font-semibold text-red-500 hover:bg-red-50 transition-colors normal-case">
+                          ล้าง
+                        </button>
+                      )}
+                    </span>
                   </div>
                   <div className="divide-y divide-indigo-100 max-h-56 overflow-y-auto">
                     {canvas.length === 0 ? (

@@ -21,8 +21,8 @@ interface TypRow { id: string; name: string; group_id: string; unique_code: stri
 
 interface ParsedRow {
   category: string; group: string; type: string
-  serviceId: string; barcodeId: string; name: string; unit: string
-  priceType: 'fixed' | 'open'; priceMin: string; priceMax: string; displayName: string
+  serviceId: string; barcodeId: string; name: string
+  price: string; receivedValue: string; displayName: string
   startDate: Date | null; endDate: Date | null; isActive: boolean; isVisible: boolean; remark: string
 }
 
@@ -32,10 +32,15 @@ interface NewGrp { name: string; catName: string; checked: boolean }
 interface NewTyp { name: string; grpName: string; catName: string; checked: boolean }
 
 const KIND: SkuKind = 'amount'
-const HEADERS = ['Category', 'Group', 'Type', 'Amount ID', 'Barcode ID', 'ชื่อในระบบ', 'Unit', 'price_type', 'Min Price', 'Max Price', 'ชื่อบนใบเสร็จ', 'Start Date', 'End Date', 'สถานะ', 'การแสดงผล', 'Remark']
+// 14 columns A–N (no Unit, no price_type, no Max Price)
+const HEADERS = [
+  'Category', 'Group', 'Type', 'Amount ID', 'Barcode ID', 'ชื่อในระบบ',
+  'ราคา (Price)', 'มูลค่าที่จะได้รับ (Value to Receive)', 'ชื่อบนใบเสร็จ',
+  'Start Date', 'End Date', 'สถานะ', 'การแสดงผล', 'Remark',
+]
 const SAMPLE_ROWS = [
-  ['Deposit', 'Prepaid', 'Top-up 1000', 'AM-TPU-1000', '', 'Top-up 1000 บาท', '', 'fixed', '1000', '', 'Top-up 1,000', '', '', 'ใช้งาน', 'แสดงผล', ''],
-  ['Deposit', 'Prepaid', 'Top-up Open', 'AM-TPU-OPN', '', 'Top-up ตามเลือก', '', 'open', '100', '50000', 'Top-up', '01/01/2026', '31/12/2026', 'ใช้งาน', 'แสดงผล', ''],
+  ['Deposit', 'Prepaid', 'Top-up 1,000', 'AM-TPU-1000', '', 'Top-up 1000 บาท', '1000', '1000', 'Top-up 1,000', '', '', 'ใช้งาน', 'แสดงผล', ''],
+  ['Deposit', 'Prepaid', 'Top-up 500+100', 'AM-TPU-0500', '', 'Top-up 500 บาท (รับ 600)', '500', '600', 'Top-up 500+โบนัส 100', '01/01/2026', '31/12/2026', 'ใช้งาน', 'แสดงผล', 'โปรโมชั่น'],
 ]
 
 function ConfirmModal({ newCats, newGrps, newTyps, onToggleCat, onToggleGrp, onToggleTyp, onConfirm, onCancel }: {
@@ -99,16 +104,17 @@ function validateRows(rawRows: string[][]): { rows: ParsedRow[]; errors: string[
   const errors: string[] = [], rows: ParsedRow[] = []
   rawRows.forEach((r, i) => {
     const n = i + 2
-    const [category, group, type, serviceId, barcodeId, name, unit, priceType, priceMin, priceMax, displayName, startDateStr, endDateStr, statusStr, visibilityStr, remark] = Array.from({ length: 16 }, (_, idx) => String(r[idx] ?? '').trim())
+    const [category, group, type, serviceId, barcodeId, name, price, receivedValue, displayName, startDateStr, endDateStr, statusStr, visibilityStr, remark] =
+      Array.from({ length: 14 }, (_, idx) => String(r[idx] ?? '').trim())
     if (!category) errors.push(`row ${n}: Category ว่าง`)
     if (!group) errors.push(`row ${n}: Group ว่าง`)
     if (!type) errors.push(`row ${n}: Type ว่าง`)
     if (!serviceId) errors.push(`row ${n}: Amount ID ว่าง`)
     if (!name) errors.push(`row ${n}: ชื่อในระบบ ว่าง`)
-    if (priceType !== 'fixed' && priceType !== 'open') errors.push(`row ${n}: price_type ต้องเป็น 'fixed' หรือ 'open'`)
-    if (priceType === 'open' && !priceMax) errors.push(`row ${n}: open price ต้องมี Max Price`)
-    if (priceMin && isNaN(parseFloat(priceMin))) errors.push(`row ${n}: Min Price ไม่ถูกต้อง`)
-    if (priceMax && isNaN(parseFloat(priceMax))) errors.push(`row ${n}: Max Price ไม่ถูกต้อง`)
+    if (!price) errors.push(`row ${n}: ราคา (Price) ว่าง`)
+    else if (isNaN(parseFloat(price))) errors.push(`row ${n}: ราคา (Price) ไม่ใช่ตัวเลข`)
+    if (!receivedValue) errors.push(`row ${n}: มูลค่าที่จะได้รับ ว่าง`)
+    else if (isNaN(parseFloat(receivedValue))) errors.push(`row ${n}: มูลค่าที่จะได้รับ ไม่ใช่ตัวเลข`)
     let startDate: Date | null = null, endDate: Date | null = null
     if (startDateStr) { startDate = parseDateTimeImport(startDateStr); if (!startDate) errors.push(`row ${n}: Start Date รูปแบบไม่ถูกต้อง ('${startDateStr}') — ใช้ DD/MM/YYYY`) }
     if (endDateStr) { endDate = parseDateTimeImport(endDateStr); if (!endDate) errors.push(`row ${n}: End Date รูปแบบไม่ถูกต้อง ('${endDateStr}') — ใช้ DD/MM/YYYY`) }
@@ -118,7 +124,7 @@ function validateRows(rawRows: string[][]): { rows: ParsedRow[]; errors: string[
     else isActive = statusStr !== 'ไม่ใช้งาน'
     if (visibilityStr && visibilityStr !== 'แสดงผล' && visibilityStr !== 'ซ่อน') errors.push(`row ${n}: การแสดงผล ต้องเป็น 'แสดงผล' หรือ 'ซ่อน'`)
     else isVisible = visibilityStr !== 'ซ่อน'
-    rows.push({ category, group, type, serviceId, barcodeId, name, unit, priceType: priceType === 'open' ? 'open' : 'fixed', priceMin, priceMax, displayName: displayName || name, startDate, endDate, isActive, isVisible, remark })
+    rows.push({ category, group, type, serviceId, barcodeId, name, price, receivedValue, displayName: displayName || name, startDate, endDate, isActive, isVisible, remark })
   })
   return { rows, errors }
 }
@@ -142,7 +148,7 @@ export default function ImportAmountTypePage() {
     ;(async () => {
       const supabase = createClient()
       const perms = await loadUserPermissions(supabase)
-      if (!perms || !can(perms, BACKEND_FEATURES.IMPORT_SERVICE)) { setPermitted(false); router.replace('/backend'); return }
+      if (!perms || !can(perms, BACKEND_FEATURES.IMPORT_AMOUNT)) { setPermitted(false); router.replace('/backend'); return }
       setPermitted(true)
     })()
   }, [router])
@@ -150,15 +156,14 @@ export default function ImportAmountTypePage() {
   async function handleDownloadTemplate() {
     const supabase = createClient()
     const kindDb = KIND_DB[KIND]
-    const [{ data: cats }, { data: grps }, { data: typs }, { data: units }] = await Promise.all([
+    const [{ data: cats }, { data: grps }, { data: typs }] = await Promise.all([
       supabase.from('sku_categories').select('name,unique_code').eq('kind', kindDb).eq('is_active', true).order('name'),
       supabase.from('sku_groups').select('name,unique_code,sku_categories(name)').eq('kind', kindDb).eq('is_active', true).order('name'),
       supabase.from('sku_types').select('name,unique_code,sku_groups(name)').eq('kind', kindDb).eq('is_active', true).order('name'),
-      supabase.from('sku_units').select('name').eq('kind', kindDb).eq('is_active', true).order('name'),
     ])
     const wb = XLSX.utils.book_new()
     const ws1 = XLSX.utils.aoa_to_sheet([HEADERS, ...SAMPLE_ROWS])
-    ws1['!cols'] = HEADERS.map(h => ({ wch: Math.max(h.length + 4, 16) }))
+    ws1['!cols'] = HEADERS.map(h => ({ wch: Math.max(h.length + 4, 18) }))
     XLSX.utils.book_append_sheet(wb, ws1, 'AmountType')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code', 'Category Name'], ...(cats ?? []).map((c: any) => [c.unique_code, c.name])]), 'Categories')
@@ -166,8 +171,6 @@ export default function ImportAmountTypePage() {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code', 'Group Name', 'Category'], ...(grps ?? []).map((g: any) => [g.unique_code, g.name, g.sku_categories?.name ?? ''])]), 'Groups')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code', 'Type Name', 'Group'], ...(typs ?? []).map((t: any) => [t.unique_code, t.name, t.sku_groups?.name ?? ''])]), 'Types')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Unit Name'], ...(units ?? []).map((u: any) => [u.name])]), 'Units')
     XLSX.writeFile(wb, 'import-amount-type-template.xlsx')
   }
 
@@ -249,7 +252,26 @@ export default function ImportAmountTypePage() {
       let typeId = typeMap.get(`${row.type}_${groupId}`)
       if (!typeId) { const code = await generateTypeCode(supabase, KIND); const { data: ins, error: e } = await supabase.from('sku_types').insert({ name: row.type, kind: kindDb, group_id: groupId, unique_code: code, is_active: true, sort_order: 0 }).select('id').single(); if (e || !ins) { setImportError(`สร้าง Type "${row.type}" ไม่สำเร็จ: ${e?.message ?? 'unknown'}`); setImporting(false); return }; typeId = ins.id; typeMap.set(`${row.type}_${groupId}`, typeId); counter.newTypes++ }
       const internalId = await generateSkuInternalId(supabase, KIND)
-      const { error: skuErr } = await supabase.from('skus').insert({ service_id: row.serviceId.toUpperCase(), barcode_id: row.barcodeId || null, sku_kind: kindDb, internal_id: internalId, category_id: categoryId, group_id: groupId, type_id: typeId, name: row.name, display_name: row.displayName, unit: row.unit || null, price_type: row.priceType, price: parseFloat(row.priceMin) || 0, price_max: row.priceType === 'open' ? parseFloat(row.priceMax) : null, visible_from: row.startDate?.toISOString() ?? null, visible_until: row.endDate?.toISOString() ?? null, is_active: row.isActive, is_visible: row.isVisible, notes: row.remark || null })
+      const { error: skuErr } = await supabase.from('skus').insert({
+        service_id: row.serviceId.toUpperCase(),
+        barcode_id: row.barcodeId || null,
+        sku_kind: kindDb,
+        internal_id: internalId,
+        category_id: categoryId,
+        group_id: groupId,
+        type_id: typeId,
+        name: row.name,
+        display_name: row.displayName,
+        price_type: 'fixed',
+        price: parseFloat(row.price) || 0,
+        price_max: null,
+        received_value: parseFloat(row.receivedValue) || 0,
+        visible_from: row.startDate?.toISOString() ?? null,
+        visible_until: row.endDate?.toISOString() ?? null,
+        is_active: row.isActive,
+        is_visible: row.isVisible,
+        notes: row.remark || null,
+      })
       if (skuErr) { setImportError(`สร้าง SKU "${row.name}" ไม่สำเร็จ: ${skuErr.message}`); setImporting(false); return }
       counter.newSkus++
     }
@@ -266,7 +288,7 @@ export default function ImportAmountTypePage() {
       {showConfirm && <ConfirmModal newCats={newCats} newGrps={newGrps} newTyps={newTyps} onToggleCat={toggleCat} onToggleGrp={toggleGrp} onToggleTyp={toggleTyp} onConfirm={doImport} onCancel={() => setShowConfirm(false)} />}
       <div className="border-b bg-white px-6 py-4">
         <h1 className="text-xl font-bold text-gray-900">Import Amount Type</h1>
-        <p className="text-xs text-gray-400 mt-0.5">นำเข้า Amount/Deposit จากไฟล์ Excel — 16 คอลัมน์ (A–P)</p>
+        <p className="text-xs text-gray-400 mt-0.5">นำเข้า Amount/Deposit จากไฟล์ Excel — 14 คอลัมน์ (A–N) — Fixed Price เท่านั้น</p>
       </div>
       <div className="max-w-5xl mx-auto p-6 space-y-6">
         <div className="flex flex-wrap gap-3 items-center">
@@ -291,15 +313,23 @@ export default function ImportAmountTypePage() {
               <div className="px-5 py-3 border-b bg-gray-50"><h2 className="text-sm font-semibold text-gray-700">Preview — {rows.length} แถว (แสดง 5 แถวแรก)</h2></div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
-                  <thead><tr className="border-b bg-gray-50">{HEADERS.map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">{h}</th>)}</tr></thead>
+                  <thead>
+                    <tr className="border-b bg-gray-50">
+                      {HEADERS.map(h => <th key={h} className="px-3 py-2 text-left font-semibold text-gray-600 whitespace-nowrap">{h}</th>)}
+                    </tr>
+                  </thead>
                   <tbody>
                     {rows.slice(0, 5).map((r, i) => (
                       <tr key={i} className="border-b last:border-0 hover:bg-gray-50">
-                        <td className="px-3 py-2 text-gray-900">{r.category}</td><td className="px-3 py-2 text-gray-900">{r.group}</td><td className="px-3 py-2 text-gray-900">{r.type}</td>
-                        <td className="px-3 py-2 font-mono text-gray-700">{r.serviceId}</td><td className="px-3 py-2 text-gray-500">{r.barcodeId || '—'}</td><td className="px-3 py-2 text-gray-900">{r.name}</td>
-                        <td className="px-3 py-2 text-gray-700">{r.unit || '—'}</td>
-                        <td className="px-3 py-2"><span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${r.priceType === 'open' ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'}`}>{r.priceType}</span></td>
-                        <td className="px-3 py-2 text-right text-gray-900">{r.priceMin}</td><td className="px-3 py-2 text-right text-gray-500">{r.priceMax || '—'}</td><td className="px-3 py-2 text-gray-700">{r.displayName}</td>
+                        <td className="px-3 py-2 text-gray-900">{r.category}</td>
+                        <td className="px-3 py-2 text-gray-900">{r.group}</td>
+                        <td className="px-3 py-2 text-gray-900">{r.type}</td>
+                        <td className="px-3 py-2 font-mono text-gray-700">{r.serviceId}</td>
+                        <td className="px-3 py-2 text-gray-500">{r.barcodeId || '—'}</td>
+                        <td className="px-3 py-2 text-gray-900">{r.name}</td>
+                        <td className="px-3 py-2 text-right font-medium text-gray-900">{r.price}</td>
+                        <td className="px-3 py-2 text-right font-medium text-indigo-700">{r.receivedValue}</td>
+                        <td className="px-3 py-2 text-gray-700">{r.displayName}</td>
                         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{r.startDate ? r.startDate.toLocaleDateString('th-TH') : '—'}</td>
                         <td className="px-3 py-2 text-gray-500 whitespace-nowrap">{r.endDate ? r.endDate.toLocaleDateString('th-TH') : '—'}</td>
                         <td className="px-3 py-2"><span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${r.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>{r.isActive ? 'ใช้งาน' : 'ไม่ใช้งาน'}</span></td>

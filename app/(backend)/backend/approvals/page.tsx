@@ -1,9 +1,10 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { ClipboardCheck, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, CalendarClock, X, RefreshCw } from 'lucide-react'
+import { ClipboardCheck, Clock, CheckCircle2, XCircle, ChevronDown, ChevronUp, CalendarClock, X, RefreshCw, Printer } from 'lucide-react'
 import { loadUserPermissions, can, BACKEND_FEATURES, type AnyFeature } from '@/lib/permissions'
+import { useAlert } from '@/lib/alert-context'
 import type { Tables } from '@/types/database'
 
 type Transaction = Tables<'transactions'> & {
@@ -179,6 +180,10 @@ export default function ApprovalsPage() {
   const [userPerms, setUserPerms] = useState<Set<AnyFeature> | null>(null)
   const [contractFilter, setContractFilter] = useState<'cc' | 'cp' | 'both'>('both')
   const [editDateTx, setEditDateTx] = useState<Transaction | null>(null)
+  const [rejectTarget, setRejectTarget] = useState<Transaction | null>(null)
+  const [lastLoaded, setLastLoaded] = useState<Date | null>(null)
+  const { showError, showInfo } = useAlert()
+  const loadGen = useRef(0)
   // undefined = not loaded yet, null = no branch assigned, string = branch id
   const [userBranchId, setUserBranchId] = useState<string | null | undefined>(undefined)
   const [isSuperAdmin, setIsSuperAdmin] = useState(false)
@@ -217,6 +222,7 @@ export default function ApprovalsPage() {
     // Wait for perms + branch to be loaded before querying
     if (userBranchId === undefined) return
 
+    const gen = ++loadGen.current
     setLoading(true)
     const supabase = createClient()
     const statusMap: Record<TabFilter, string[]> = {
@@ -258,13 +264,17 @@ export default function ApprovalsPage() {
     else if (contractFilter === 'cp') query = query.like('contract_no', 'CP%')
 
     const { data, error } = await query
+    if (gen !== loadGen.current) return // stale response — newer load in flight
     if (error) { setLoadError(error.message); setTxns([]); setLoading(false); return }
     setLoadError('')
     setTxns((data as Transaction[]) ?? [])
+    setLastLoaded(new Date())
     setLoading(false)
   }, [tab, dateFrom, dateTo, contractFilter, userBranchId, isSuperAdmin])
 
   useEffect(() => { load() }, [load])
+
+  const notifySidebar = () => window.dispatchEvent(new CustomEvent('approvals-refresh'))
 
   const approve = async (tx: Transaction) => {
     setActing(tx.id)
@@ -275,17 +285,29 @@ export default function ApprovalsPage() {
     })
     if (!res.ok) {
       const d = await res.json()
-      alert(`อนุมัติไม่สำเร็จ: ${d.error ?? 'Unknown error'}`)
+      if (res.status === 409) showInfo('รายการนี้ถูกดำเนินการไปแล้วโดยผู้ใช้อื่น กำลังรีเฟรชรายการ')
+      else showError(d.error ?? 'Unknown error', 'อนุมัติไม่สำเร็จ')
     }
     setActing(null)
+    notifySidebar()
     load()
   }
 
-  const reject = async (id: string) => {
-    setActing(id)
-    const supabase = createClient()
-    await supabase.from('transactions').update({ status: 'cancelled' }).eq('id', id)
+  const reject = async (tx: Transaction) => {
+    setActing(tx.id)
+    const res = await fetch('/api/approvals/reject', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transaction_id: tx.id }),
+    })
+    if (!res.ok) {
+      const d = await res.json()
+      if (res.status === 409) showInfo('รายการนี้ถูกดำเนินการไปแล้วโดยผู้ใช้อื่น กำลังรีเฟรชรายการ')
+      else showError(d.error ?? 'Unknown error', 'ปฏิเสธไม่สำเร็จ')
+    }
     setActing(null)
+    setRejectTarget(null)
+    notifySidebar()
     load()
   }
 
@@ -305,19 +327,9 @@ export default function ApprovalsPage() {
           <h1 className="text-xl font-bold text-gray-900">อนุมัติรายการขาย</h1>
           <p className="text-sm text-gray-500 mt-0.5">รายการที่รอการอนุมัติจากผู้มีสิทธิ์</p>
         </div>
-        <div className="ml-auto">
-          <button
-            onClick={() => load()}
-            disabled={loading}
-            className="flex items-center gap-1.5 rounded-xl border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 transition-colors"
-          >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-            รีเฟรช
-          </button>
-        </div>
       </div>
 
-      <div className="flex gap-0 border-b mb-6">
+      <div className="flex gap-0 border-b mb-4">
         {TAB_CONFIG.map(({ key, label, icon, color }) => (
           <button key={key} onClick={() => setTab(key)}
             className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
@@ -327,6 +339,15 @@ export default function ApprovalsPage() {
           </button>
         ))}
       </div>
+
+      <button
+        onClick={() => load()}
+        disabled={loading}
+        className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/50 px-4 py-2.5 mb-5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 hover:border-indigo-300 disabled:opacity-50 transition-colors"
+      >
+        <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+        {loading ? 'กำลังโหลด...' : `โหลดข้อมูลล่าสุด${lastLoaded ? ` — อัปเดตล่าสุด ${lastLoaded.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.` : ''}`}
+      </button>
 
       {(canSeeCC || canSeeCP) && (
         <div className="flex items-center gap-2 mb-4 flex-wrap">
@@ -419,7 +440,7 @@ export default function ApprovalsPage() {
 
                   {tab === 'pending' && (
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <button onClick={() => reject(tx.id)} disabled={acting === tx.id}
+                      <button onClick={() => setRejectTarget(tx)} disabled={acting === tx.id}
                         className="rounded-xl border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 disabled:opacity-40 transition-colors">
                         ปฏิเสธ
                       </button>
@@ -478,12 +499,20 @@ export default function ApprovalsPage() {
                         <p className="text-sm text-gray-700">{tx.notes}</p>
                       </div>
                     )}
-                    {tab === 'approved' && canEditDate && (
-                      <div className="pt-2 border-t border-gray-200">
-                        <button onClick={() => setEditDateTx(tx)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 transition-colors">
-                          <CalendarClock size={15} /> แก้ไขวันทำรายการ
-                        </button>
+                    {tab === 'approved' && (canEditDate || !(tx.contract_no ?? '').startsWith('CP')) && (
+                      <div className="pt-2 border-t border-gray-200 flex items-center gap-2">
+                        {canEditDate && (
+                          <button onClick={() => setEditDateTx(tx)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 transition-colors">
+                            <CalendarClock size={15} /> แก้ไขวันทำรายการ
+                          </button>
+                        )}
+                        {!(tx.contract_no ?? '').startsWith('CP') && (
+                          <button onClick={() => window.open(`/backend/approvals/receipt/${tx.id}`, '_blank')}
+                            className="inline-flex items-center gap-1.5 rounded-xl border-2 border-emerald-600 px-4 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 transition-colors">
+                            <Printer size={15} /> Print Receipt
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -491,6 +520,29 @@ export default function ApprovalsPage() {
               </div>
             )
           })}
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={e => { if (e.target === e.currentTarget) setRejectTarget(null) }}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5">
+            <h2 className="text-base font-bold text-gray-900 mb-2">ยืนยันการปฏิเสธ</h2>
+            <p className="text-sm text-gray-600">
+              ปฏิเสธรายการ <span className="font-mono font-bold text-amber-700">{rejectTarget.contract_no ?? rejectTarget.transaction_no}</span>?
+            </p>
+            <p className="text-xs text-gray-400 mt-1">รายการจะถูกยกเลิกและย้ายไปแท็บ "ปฏิเสธ"</p>
+            <div className="flex justify-end gap-2 mt-5">
+              <button onClick={() => setRejectTarget(null)}
+                className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50">
+                ยกเลิก
+              </button>
+              <button onClick={() => reject(rejectTarget)} disabled={acting === rejectTarget.id}
+                className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-40">
+                {acting === rejectTarget.id ? '...' : 'ยืนยันปฏิเสธ'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

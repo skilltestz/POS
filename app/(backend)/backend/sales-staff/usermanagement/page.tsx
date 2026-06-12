@@ -49,6 +49,7 @@ export default function SalesStaffPage() {
   const { handleDbError } = useAlert()
 
   const [form, setForm] = useState(EMPTY_FORM)
+  const [touched, setTouched] = useState(false)
   const [editForm, setEditForm] = useState({
     full_name: '', username: '', email: '', default_branch_id: '', is_active: true,
   })
@@ -93,6 +94,11 @@ export default function SalesStaffPage() {
   }
 
   async function handleCreate() {
+    if (!createValid) {
+      setTouched(true)
+      setError('กรอกข้อมูลไม่ครบ — ตรวจสอบช่องที่มีกรอบสีแดง')
+      return
+    }
     setSaving(true)
     const res = await fetch('/api/admin/users', {
       method: 'POST',
@@ -195,7 +201,7 @@ export default function SalesStaffPage() {
     return 0
   })
 
-  const createValid = form.full_name && form.username.length >= 5 && form.password.length >= 7 && form.default_branch_id
+  const createValid = !!(form.full_name && form.username.length >= 5 && form.password.length >= 6 && form.default_branch_id)
   const editValid = editForm.full_name && editForm.username && editForm.default_branch_id
 
   if (loading) return <div className="p-8 text-sm text-gray-500">กำลังโหลด...</div>
@@ -213,7 +219,7 @@ export default function SalesStaffPage() {
           </div>
         </div>
         <button
-          onClick={() => { setForm(EMPTY_FORM); setCreateOpen(true) }}
+          onClick={() => { setForm(EMPTY_FORM); setTouched(false); setCreateOpen(true) }}
           className="flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 transition-colors"
         >
           <Plus size={14} />
@@ -319,16 +325,16 @@ export default function SalesStaffPage() {
         <Modal title="เพิ่ม Sales User" onClose={() => setCreateOpen(false)}>
           <div className="space-y-3">
             <Field label="ชื่อ-นามสกุล *">
-              <input className={inp} value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} placeholder="ชื่อเต็ม" />
+              <input className={inpCls(touched && !form.full_name)} value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} placeholder="ชื่อเต็ม" />
             </Field>
             <Field label="Username * (อย่างน้อย 5 ตัวอักษร)">
-              <input className={inp} value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} placeholder="ตัวพิมพ์เล็ก ไม่มีช่องว่าง" minLength={5} />
+              <input className={inpCls(touched && form.username.length < 5)} value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} placeholder="ตัวพิมพ์เล็ก ไม่มีช่องว่าง" minLength={5} />
             </Field>
-            <Field label="Password * (อย่างน้อย 7 ตัวอักษร)">
-              <input className={inp} type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} placeholder="••••••••" minLength={7} />
+            <Field label="Password * (อย่างน้อย 6 ตัวอักษร)">
+              <input className={inpCls(touched && form.password.length < 6)} type="password" value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))} placeholder="••••••••" minLength={6} />
             </Field>
             <Field label="สาขาที่สังกัด *">
-              <select className={inp} value={form.default_branch_id} onChange={e => setForm(f => ({ ...f, default_branch_id: e.target.value }))}>
+              <select className={inpCls(touched && !form.default_branch_id)} value={form.default_branch_id} onChange={e => setForm(f => ({ ...f, default_branch_id: e.target.value }))}>
                 <option value="">— เลือกสาขา —</option>
                 {branches.map(b => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
               </select>
@@ -346,7 +352,7 @@ export default function SalesStaffPage() {
           <p className="text-xs text-amber-600 mt-3">⚠ User ใหม่จะยังไม่มีสิทธิ์ — ต้องให้ Admin กำหนดสิทธิ์ก่อนใช้งาน</p>
           <div className="flex justify-end gap-2 mt-4">
             <Btn onClick={() => setCreateOpen(false)}>ยกเลิก</Btn>
-            <BtnPrimary onClick={handleCreate} disabled={saving || !createValid}>
+            <BtnPrimary onClick={handleCreate} disabled={saving}>
               {saving ? 'กำลังสร้าง...' : 'สร้าง User'}
             </BtnPrimary>
           </div>
@@ -433,6 +439,12 @@ export default function SalesStaffPage() {
 }
 
 const inp = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-indigo-500 focus:outline-none'
+
+function inpCls(invalid: boolean) {
+  return invalid
+    ? 'w-full rounded-lg border-2 border-red-500 bg-red-50 px-3 py-2 text-sm text-gray-900 focus:border-red-500 focus:outline-none'
+    : inp
+}
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (

@@ -13,6 +13,8 @@ interface ApproverInfo {
   user: { id: string }
   defaultBranchId: string | null
   isSuperAdmin: boolean
+  hasCC: boolean
+  hasCP: boolean
 }
 
 async function requireApprover(): Promise<ApproverInfo | null> {
@@ -29,14 +31,13 @@ async function requireApprover(): Promise<ApproverInfo | null> {
   const defaultBranchId = userRow?.default_branch_id ?? null
 
   if (rows.length === 0) {
-    return { user, defaultBranchId, isSuperAdmin: true }
+    return { user, defaultBranchId, isSuperAdmin: true, hasCC: true, hasCP: true }
   }
 
-  const ok = rows.some(r =>
-    (r.feature === 'backend_approvals_cc' || r.feature === 'backend_approvals_cp') && r.granted === true
-  )
-  if (!ok) return null
-  return { user, defaultBranchId, isSuperAdmin: false }
+  const hasCC = rows.some(r => r.feature === 'backend_approvals_cc' && r.granted === true)
+  const hasCP = rows.some(r => r.feature === 'backend_approvals_cp' && r.granted === true)
+  if (!hasCC && !hasCP) return null
+  return { user, defaultBranchId, isSuperAdmin: false, hasCC, hasCP }
 }
 
 async function generateNo(
@@ -76,7 +77,7 @@ export async function POST(request: NextRequest) {
   const { data: tx, error: txErr } = await supabase
     .from('transactions')
     .select(`
-      id, member_id, status, discount, total, branch_id,
+      id, member_id, status, discount, total, branch_id, contract_no,
       branches(code),
       transaction_items(id, sku_id, sku_kind, qty, unit_price, item_discount, net_amount, subtotal, bundle_id)
     `)
@@ -89,6 +90,7 @@ export async function POST(request: NextRequest) {
   type TxItem = { id: string; sku_id: string; sku_kind: string; qty: number; unit_price: number; item_discount: number; net_amount: number; subtotal: number; bundle_id: string | null }
   type TxData = {
     id: string; member_id: string; status: string; discount: number; total: number; branch_id: string;
+    contract_no: string | null;
     branches: { code: string } | null;
     transaction_items: TxItem[];
   }
@@ -102,6 +104,14 @@ export async function POST(request: NextRequest) {
     }
     if (txData.branch_id !== approver.defaultBranchId) {
       return NextResponse.json({ error: 'ไม่มีสิทธิ์อนุมัติรายการของสาขานี้' }, { status: 403 })
+    }
+    // CC/CP scope: contract prefix must match the approver's granted scope
+    const contractNo = txData.contract_no ?? ''
+    if (contractNo.startsWith('CC') && !approver.hasCC) {
+      return NextResponse.json({ error: 'ไม่มีสิทธิ์อนุมัติรายการ Contract CC' }, { status: 403 })
+    }
+    if (contractNo.startsWith('CP') && !approver.hasCP) {
+      return NextResponse.json({ error: 'ไม่มีสิทธิ์อนุมัติรายการ Contract CP' }, { status: 403 })
     }
   }
 
@@ -129,22 +139,16 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const [invoiceNo, receiptNo, approverRes] = await Promise.all([
-    generateNo(admin, 'invoice_no', 'IV', branchCode),
-    generateNo(admin, 'receipt_no', receiptPrefix, branchCode),
-    supabase.from('users').select('username').eq('id', caller.id).single(),
-  ])
-  const approverUsername = approverRes.data?.username ?? ''
+  const { data: approverRow } = await supabase
+    .from('users').select('username').eq('id', caller.id).single()
+  const approverUsername = approverRow?.username ?? ''
 
-  // Atomic claim: status pending_approval → confirmed.
-  // .eq('status','pending_approval') in WHERE ensures only one concurrent request wins;
-  // empty .select() result means another request already confirmed → return 409.
+  // Atomic claim FIRST (before generating doc numbers): only the winner proceeds,
+  // so the loser never consumes invoice/receipt sequence numbers — no gaps.
   const { data: claimed } = await supabase
     .from('transactions')
     .update({
       status: 'confirmed',
-      invoice_no: invoiceNo,
-      receipt_no: receiptNo,
       approved_by: caller.id,
       approved_at: new Date().toISOString(),
       approved_by_username: approverUsername,
@@ -157,13 +161,39 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Transaction already confirmed' }, { status: 409 })
   }
 
+  // Winner generates numbers and stamps them on the claimed row
+  const [invoiceNo, receiptNo] = await Promise.all([
+    generateNo(admin, 'invoice_no', 'IV', branchCode),
+    generateNo(admin, 'receipt_no', receiptPrefix, branchCode),
+  ])
+
+  const { error: stampErr } = await supabase
+    .from('transactions')
+    .update({ invoice_no: invoiceNo, receipt_no: receiptNo })
+    .eq('id', transaction_id)
+
+  if (stampErr) {
+    console.error(`[approvals/confirm] stamping doc numbers failed tx=${transaction_id}:`, stampErr.message)
+    return NextResponse.json({
+      error: `รายการถูกอนุมัติแล้ว แต่บันทึกเลขเอกสารไม่สำเร็จ: ${stampErr.message} — แจ้งผู้ดูแลระบบ`,
+      partial: true,
+    }, { status: 500 })
+  }
+
   // Populate service_balance atomically via RPC (ON CONFLICT DO NOTHING = idempotent)
   const items = txData.transaction_items ?? []
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await (admin as any).rpc('rpc_populate_service_balance', {
+  const { error: sbErr } = await (admin as any).rpc('rpc_populate_service_balance', {
     p_transaction_id: transaction_id,
     p_member_id: txData.member_id,
   })
+  if (sbErr) {
+    console.error(`[approvals/confirm] rpc_populate_service_balance failed tx=${transaction_id}:`, sbErr.message)
+    return NextResponse.json({
+      error: `รายการถูกอนุมัติแล้ว แต่บันทึก service balance ไม่สำเร็จ: ${sbErr.message} — แจ้งผู้ดูแลระบบ`,
+      partial: true, invoice_no: invoiceNo, receipt_no: receiptNo,
+    }, { status: 500 })
+  }
 
   // Wallet top-up for deposit items only
   for (const item of items) {
@@ -180,22 +210,36 @@ export async function POST(request: NextRequest) {
         : Math.round(rawNet * 100) / 100
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (admin as any).rpc('rpc_wallet_topup', {
+      const { error: topupErr } = await (admin as any).rpc('rpc_wallet_topup', {
         p_member_id: txData.member_id,
         p_transaction_id: transaction_id,
         p_amount: topUpAmount,
       })
+      if (topupErr) {
+        console.error(`[approvals/confirm] rpc_wallet_topup failed tx=${transaction_id}:`, topupErr.message)
+        return NextResponse.json({
+          error: `รายการถูกอนุมัติแล้ว แต่เติมเงินมัดจำไม่สำเร็จ: ${topupErr.message} — แจ้งผู้ดูแลระบบ`,
+          partial: true, invoice_no: invoiceNo, receipt_no: receiptNo,
+        }, { status: 500 })
+      }
     }
   }
 
   // FIFO wallet deduction via RPC: FOR UPDATE lock on deposit_wallets row + idempotency guard
   if (totalWalletPay > 0 && txData.member_id) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (admin as any).rpc('rpc_wallet_deduct', {
+    const { error: deductErr } = await (admin as any).rpc('rpc_wallet_deduct', {
       p_member_id: txData.member_id,
       p_transaction_id: transaction_id,
       p_amount: totalWalletPay,
     })
+    if (deductErr) {
+      console.error(`[approvals/confirm] rpc_wallet_deduct failed tx=${transaction_id}:`, deductErr.message)
+      return NextResponse.json({
+        error: `รายการถูกอนุมัติแล้ว แต่หักเงินมัดจำไม่สำเร็จ: ${deductErr.message} — แจ้งผู้ดูแลระบบ`,
+        partial: true, invoice_no: invoiceNo, receipt_no: receiptNo,
+      }, { status: 500 })
+    }
   }
 
   // Compute and store consult fees via doctor groups

@@ -61,7 +61,11 @@
       "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/sales?receipt_no=ilike.*CCHQ20260600001*&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
       "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/members?member_code=ilike.*CCHQ*&limit=5&select=id,member_code' -H 'apikey: __CMDSUB_OUTPUT__')",
       "Bash(curl -s https://zyvcxjtdzunswefdzfvh.supabase.co/openapi.json -H 'apikey: __CMDSUB_OUTPUT__')",
-      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transactions?transaction_no=eq.CCHQ20260600001&select=*' -H 'apikey: __CMDSUB_OUTPUT__')"
+      "Bash(curl -s 'https://zyvcxjtdzunswefdzfvh.supabase.co/rest/v1/transactions?transaction_no=eq.CCHQ20260600001&select=*' -H 'apikey: __CMDSUB_OUTPUT__')",
+      "Bash(gh pr *)",
+      "Bash(cp \"/Users/burger/.claude/projects/-Users-burger-Downloads-Clinic-CRM/5a1b32b2-d941-4857-80d1-8fbb47442ae2/tool-results/mcp-47c41d34-0d70-4495-9d6b-0e07676c314b-generate_typescript_types-1781025067491.txt\" \"/Users/burger/Downloads/Clinic-CRM/types/database.ts\" && echo \"done\" && head -5 /Users/burger/Downloads/Clinic-CRM/types/database.ts)",
+      "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); [print\\(h\\) for h in d.get\\('hooks',{}\\).get\\('PreToolUse',[]\\) if 'gateguard' in str\\(h\\).lower\\(\\)]\")",
+      "Read(//Users/burger/.gateguard/**)"
     ]
   }
 }

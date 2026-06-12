@@ -33,6 +33,8 @@ export const BACKEND_FEATURES = {
   IMPORT: 'backend_import',
   IMPORT_HN: 'backend_import_hn',
   IMPORT_SERVICE: 'backend_import_service',
+  IMPORT_PRODUCT: 'backend_import_product',
+  IMPORT_AMOUNT: 'backend_import_amount',
 } as const
 
 export const FRONTEND_FEATURES = {
@@ -82,6 +84,8 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
   backend_import: 'Import',
   backend_import_hn: 'Import HN',
   backend_import_service: 'Import Service Type',
+  backend_import_product: 'Import Product Type',
+  backend_import_amount: 'Import Amount Type',
   backend_dashboard: 'Dashboard',
   backend_dashboard_hn: 'Dashboard — จำนวน HN ในระบบ',
   backend_dashboard_opd: 'Dashboard — จำนวน OPD',
@@ -99,7 +103,7 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
 // sub-features rendered indented under their parent (supports 3 levels deep)
 export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
   backend_approvals: ['backend_approvals_cc', 'backend_approvals_cp', 'backend_approvals_edit_date'],
-  backend_dashboard: ['backend_dashboard_hn', 'backend_dashboard_opd', 'backend_dashboard_revenue_branch', 'backend_dashboard_revenue_seller'],
+  backend_dashboard: ['backend_dashboard_revenue_branch', 'backend_dashboard_revenue_seller'],
   backend_reports: ['backend_report_backoffice', 'backend_report_customize', 'backend_report_special'],
   backend_report_backoffice: [
     'backend_report_backoffice_branch_sale',
@@ -111,15 +115,13 @@ export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
     'backend_report_backoffice_daily',
   ],
   backend_report_special: ['backend_report_special_customers'],
-  backend_import: ['backend_import_hn', 'backend_import_service'],
+  backend_import: ['backend_import_hn', 'backend_import_service', 'backend_import_product', 'backend_import_amount'],
   frontend_customers: ['frontend_customers_edit', 'frontend_customers_storage'],
   frontend_opd: [],
 }
 
 // reverse map: child → parent (for cascade UP when checking a child)
 export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
-  backend_dashboard_hn: 'backend_dashboard',
-  backend_dashboard_opd: 'backend_dashboard',
   backend_dashboard_revenue_branch: 'backend_dashboard',
   backend_dashboard_revenue_seller: 'backend_dashboard',
   backend_approvals_cc: 'backend_approvals',
@@ -140,6 +142,8 @@ export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
   frontend_customers_storage: 'frontend_customers',
   backend_import_hn: 'backend_import',
   backend_import_service: 'backend_import',
+  backend_import_product: 'backend_import',
+  backend_import_amount: 'backend_import',
 }
 
 export const FEATURE_GROUPS: {

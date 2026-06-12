@@ -142,7 +142,7 @@ export default function ImportProductTypePage() {
     ;(async () => {
       const supabase = createClient()
       const perms = await loadUserPermissions(supabase)
-      if (!perms || !can(perms, BACKEND_FEATURES.IMPORT_SERVICE)) { setPermitted(false); router.replace('/backend'); return }
+      if (!perms || !can(perms, BACKEND_FEATURES.IMPORT_PRODUCT)) { setPermitted(false); router.replace('/backend'); return }
       setPermitted(true)
     })()
   }, [router])

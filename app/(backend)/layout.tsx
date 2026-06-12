@@ -130,6 +130,7 @@ function buildProductNav(perms: Set<AnyFeature>): NavSection[] {
           },
           { label: 'Payment Channels', href: '/backend/settings/payment-channels' },
           { label: 'Complimentary Types', href: '/backend/settings/complimentary-types' },
+          { label: 'ตั้งค่าใบเสร็จ', href: '/backend/settings/receipt' },
         ],
       }],
     })
@@ -143,6 +144,8 @@ function buildImportNav(perms: Set<AnyFeature>): NavSection[] {
   const items: NavLeaf[] = []
   if (can(perms, BACKEND_FEATURES.IMPORT_HN)) items.push({ label: 'Import HN', href: '/backend/import/hn' })
   if (can(perms, BACKEND_FEATURES.IMPORT_SERVICE)) items.push({ label: 'Import Service Type', href: '/backend/import/service-type' })
+  if (can(perms, BACKEND_FEATURES.IMPORT_PRODUCT)) items.push({ label: 'Import Product Type', href: '/backend/import/product-type' })
+  if (can(perms, BACKEND_FEATURES.IMPORT_AMOUNT)) items.push({ label: 'Import Amount Type', href: '/backend/import/amount-type' })
   if (items.length === 0) return []
   return [{ label: 'Import', icon: Upload, groups: [{ label: 'นำเข้าข้อมูล', items }] }]
 }
@@ -321,7 +324,15 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
     }
     fetchCount()
     const interval = setInterval(fetchCount, 60_000)
-    return () => clearInterval(interval)
+    // Instant badge update when approvals page approves/rejects, and on tab refocus
+    const onFocus = () => { if (document.visibilityState === 'visible') fetchCount() }
+    window.addEventListener('approvals-refresh', fetchCount)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('approvals-refresh', fetchCount)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
   }, [perms])
 
   const reportSections = perms ? buildReportNav(perms) : []

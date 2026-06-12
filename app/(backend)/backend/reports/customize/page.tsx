@@ -1,10 +1,11 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
+import { aggregateRows, bkkDateKey, compositeKey, type AggregatedRow } from '@/lib/report-aggregation'
 import * as XLSX from 'xlsx'
 import { GripVertical, X, Plus, Save, Play, Download } from 'lucide-react'
 import {
@@ -92,8 +93,25 @@ function getDisplayRows(rs: V4Row[], cols: string[]): V4Row[] {
   })
 }
 
+// ─── Summary (Group By) ───────────────────────────────────────────────────────
+type ReportMode = 'detail' | 'summary'
+const DIMENSION_KEYS = ['created_at', 'role', 'staff_name', 'payment_channel', 'category_name', 'group_name', 'type_name']
+const MAX_DIMENSIONS = 3
+
+function dimValue(row: V4Row, key: string): string {
+  if (key === 'created_at') return bkkDateKey(row.created_at)
+  const v = (row as unknown as Record<string, unknown>)[key]
+  return v == null || v === '' ? '—' : String(v)
+}
+
 // ─── Saved config ─────────────────────────────────────────────────────────────
-interface SavedConfig { name: string; columns: string[]; roleFilter: string }
+interface SavedConfig {
+  name: string
+  columns: string[]
+  roleFilter: string
+  mode?: ReportMode
+  groupBy?: string[]
+}
 const STORAGE_KEY = 'v4_report_configs'
 function loadConfigs(): SavedConfig[] {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') } catch { return [] }
@@ -139,6 +157,8 @@ export default function V4ReportBuilderPage() {
   const [configs, setConfigs] = useState<SavedConfig[]>(() => loadConfigs())
   const [saveName, setSaveName] = useState('')
   const [showSave, setShowSave] = useState(false)
+  const [mode, setMode] = useState<ReportMode>('detail')
+  const [groupBy, setGroupBy] = useState<string[]>([])
 
   const dragKey = useRef<string | null>(null)
   const dragOverKey = useRef<string | null>(null)
@@ -244,7 +264,25 @@ export default function V4ReportBuilderPage() {
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = getDisplayRows(rows, columns).map(r => {
+      const exportData = mode === 'summary' ? buildSummaryExport() : buildDetailExport()
+      const ws = XLSX.utils.json_to_sheet(exportData)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, mode === 'summary' ? 'Summary' : 'Report')
+      XLSX.writeFile(wb, `v4_report_${mode}_${dateFrom}_${dateTo}.xlsx`)
+    } finally { setExporting(false) }
+  }
+
+  const buildSummaryExport = () =>
+    summaryRows.map(a => {
+      const obj: Record<string, unknown> = {}
+      for (const k of groupBy) obj[FIELD_MAP[k]?.label ?? k] = a.dims[k]
+      for (const k of numericKeys) if (k in a.sums) obj[FIELD_MAP[k]?.label ?? k] = a.sums[k]
+      obj['จำนวนรายการ'] = a.count
+      return obj
+    })
+
+  const buildDetailExport = () =>
+    getDisplayRows(rows, columns).map(r => {
         const obj: Record<string, unknown> = {}
         for (const key of columns) {
           const f = FIELD_MAP[key]
@@ -255,31 +293,55 @@ export default function V4ReportBuilderPage() {
         }
         return obj
       })
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Report')
-      XLSX.writeFile(wb, `v4_report_${dateFrom}_${dateTo}.xlsx`)
-    } finally { setExporting(false) }
-  }
 
   const handleSave = () => {
     if (!saveName.trim()) return
     const updated: SavedConfig[] = [
-      { name: saveName.trim(), columns, roleFilter },
+      { name: saveName.trim(), columns, roleFilter, mode, groupBy },
       ...configs.filter(c => c.name !== saveName.trim()),
     ]
     setConfigs(updated); persistConfigs(updated)
     setSaveName(''); setShowSave(false)
   }
 
-  const handleLoad = (cfg: SavedConfig) => { setColumns(cfg.columns); setRoleFilter(cfg.roleFilter) }
+  const handleLoad = (cfg: SavedConfig) => {
+    setColumns(cfg.columns)
+    setRoleFilter(cfg.roleFilter)
+    setMode(cfg.mode ?? 'detail')
+    setGroupBy(cfg.groupBy ?? [])
+  }
   const handleDeleteConfig = (name: string) => {
     const updated = configs.filter(c => c.name !== name)
     setConfigs(updated); persistConfigs(updated)
   }
 
   const displayRows = getDisplayRows(rows, columns)
-  const numericKeys = columns.filter(k => FIELD_MAP[k]?.numeric)
+  const numericKeys = useMemo(() => columns.filter(k => FIELD_MAP[k]?.numeric), [columns])
+
+  const toggleDimension = (key: string) => setGroupBy(p =>
+    p.includes(key) ? p.filter(k => k !== key) : p.length >= MAX_DIMENSIONS ? p : [...p, key]
+  )
+
+  // Summary aggregation — perf_value is per-staff so it must be summed from full
+  // rows; other measures double-count across staff so they need deduped rows.
+  const summaryRows = useMemo<AggregatedRow[]>(() => {
+    if (mode !== 'summary' || rows.length === 0) return []
+    const hasStaffDim = groupBy.some(k => STAFF_KEYS.has(k))
+    if (hasStaffDim) return aggregateRows(rows, groupBy, numericKeys, dimValue)
+    const deduped = getDisplayRows(rows, [])
+    const agg = aggregateRows(deduped, groupBy, numericKeys.filter(k => !STAFF_KEYS.has(k)), dimValue)
+    if (!numericKeys.includes('perf_value')) return agg
+    const perfAgg = aggregateRows(rows, groupBy, ['perf_value'], dimValue)
+    const perfMap = new Map(perfAgg.map(a => [compositeKey(a.dims, groupBy), a.sums.perf_value]))
+    return agg.map(a => ({ ...a, sums: { ...a.sums, perf_value: perfMap.get(compositeKey(a.dims, groupBy)) ?? 0 } }))
+  }, [mode, rows, groupBy, numericKeys])
+
+  const summaryTotals = useMemo(() => {
+    const sums: Record<string, number> = {}
+    for (const k of numericKeys) sums[k] = summaryRows.reduce((s, a) => s + (a.sums[k] ?? 0), 0)
+    const count = summaryRows.reduce((s, a) => s + a.count, 0)
+    return { sums, count }
+  }, [summaryRows, numericKeys])
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-5">
@@ -357,6 +419,43 @@ export default function V4ReportBuilderPage() {
                 <option value="doctor">Doctor</option>
               </select>
             </div>
+            <div>
+              <label className="text-[10px] font-semibold text-gray-500 block mb-1">โหมดแสดงผล</label>
+              <div className="grid grid-cols-2 gap-1 bg-gray-100 rounded-lg p-1">
+                {([['detail', 'รายละเอียด'], ['summary', 'สรุป (Group By)']] as const).map(([m, label]) => (
+                  <button key={m} onClick={() => setMode(m)}
+                    className={`text-xs font-semibold rounded-md py-1.5 transition-colors ${
+                      mode === m ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                    }`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {mode === 'summary' && (
+              <div>
+                <label className="text-[10px] font-semibold text-gray-500 block mb-1">
+                  Group By ({groupBy.length}/{MAX_DIMENSIONS}) — เรียงตามลำดับที่เลือก
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {DIMENSION_KEYS.map(key => {
+                    const on = groupBy.includes(key)
+                    const order = groupBy.indexOf(key)
+                    return (
+                      <button key={key} onClick={() => toggleDimension(key)}
+                        disabled={!on && groupBy.length >= MAX_DIMENSIONS}
+                        className={`flex items-center gap-1 text-xs px-2.5 py-1 rounded-full border transition-colors disabled:opacity-40 ${
+                          on ? 'bg-amber-500 text-white border-amber-500' : 'border-gray-200 text-gray-600 hover:border-amber-400 hover:text-amber-600'
+                        }`}>
+                        {on && <span className="text-[9px] font-bold">{order + 1}.</span>}
+                        {FIELD_MAP[key]?.label ?? key}
+                        {on && <X size={9} />}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
             <button onClick={handleSearch} disabled={searching}
               className="w-full flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60 transition-colors">
               <Play size={14} />
@@ -420,7 +519,69 @@ export default function V4ReportBuilderPage() {
             )}
           </div>
 
-          {searched && (
+          {searched && mode === 'summary' && (
+            <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-100">
+                <p className="text-xs font-bold text-gray-600">
+                  {summaryRows.length.toLocaleString()} groups
+                  <span className="text-gray-400 font-normal ml-1">(จาก {rows.length.toLocaleString()} รายการ)</span>
+                </p>
+              </div>
+              {groupBy.length === 0 ? (
+                <p className="text-xs text-gray-400 text-center py-8">เลือก dimension อย่างน้อย 1 ตัวเพื่อสรุปข้อมูล</p>
+              ) : numericKeys.length === 0 ? (
+                <p className="text-xs text-gray-400 text-center py-8">เลือก column ตัวเลข (เช่น Net Amount, Performance Cash) ทางซ้ายเพื่อใช้เป็นยอดรวม</p>
+              ) : (
+                <div className="overflow-x-auto max-h-[560px] overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-white z-10 shadow-sm">
+                      <tr className="border-b border-gray-200">
+                        {groupBy.map(key => (
+                          <th key={key} className="px-3 py-2 text-[10px] font-bold text-gray-500 uppercase tracking-wide whitespace-nowrap text-left">
+                            {FIELD_MAP[key]?.label ?? key}
+                          </th>
+                        ))}
+                        {numericKeys.map(key => (
+                          <th key={key} className="px-3 py-2 text-[10px] font-bold text-gray-500 uppercase tracking-wide whitespace-nowrap text-right">
+                            {FIELD_MAP[key]?.label ?? key}
+                          </th>
+                        ))}
+                        <th className="px-3 py-2 text-[10px] font-bold text-gray-500 uppercase tracking-wide whitespace-nowrap text-right">จำนวน</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summaryRows.map(a => (
+                        <tr key={compositeKey(a.dims, groupBy)} className="border-b border-gray-50 hover:bg-gray-50">
+                          {groupBy.map(key => (
+                            <td key={key} className="px-3 py-2 text-xs whitespace-nowrap text-gray-800">{a.dims[key]}</td>
+                          ))}
+                          {numericKeys.map(key => (
+                            <td key={key} className="px-3 py-2 text-xs whitespace-nowrap text-right text-gray-800">
+                              {key in a.sums ? fmt(a.sums[key]) : '—'}
+                            </td>
+                          ))}
+                          <td className="px-3 py-2 text-xs whitespace-nowrap text-right text-gray-500">{a.count.toLocaleString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {summaryRows.length > 0 && (
+                      <tfoot className="sticky bottom-0 bg-gray-50">
+                        <tr className="border-t border-gray-200 font-semibold">
+                          <td className="px-3 py-2 text-xs text-gray-500" colSpan={groupBy.length}>รวมทั้งหมด</td>
+                          {numericKeys.map(key => (
+                            <td key={key} className="px-3 py-2 text-xs text-right">{fmt(summaryTotals.sums[key] ?? 0)}</td>
+                          ))}
+                          <td className="px-3 py-2 text-xs text-right">{summaryTotals.count.toLocaleString()}</td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {searched && mode === 'detail' && (
             <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-100">
                 <p className="text-xs font-bold text-gray-600">
