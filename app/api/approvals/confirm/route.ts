@@ -123,11 +123,6 @@ export async function POST(request: NextRequest) {
     .select('is_complimentary, channel_type, sub_type, amount')
     .eq('transaction_id', transaction_id)
 
-  // Receipt prefix: RE when paid with any real money channel (cash/transfer/credit),
-  // PI when settled purely by wallet (100% deposit) or complimentary.
-  const hasCashLike = (payments ?? []).some(p => !p.is_complimentary && ['cash', 'transfer', 'credit'].includes(p.channel_type))
-  const receiptPrefix = hasCashLike ? 'RE' : 'PI'
-
   // Wave 11: wallet split into deposit / convert pools — deduct each pool separately
   const walletPayByKind = (kind: 'deposit' | 'convert') =>
     (payments ?? [])
@@ -136,6 +131,10 @@ export async function POST(request: NextRequest) {
   const depositWalletPay = walletPayByKind('deposit')
   const convertWalletPay = walletPayByKind('convert')
   const totalWalletPay = depositWalletPay + convertWalletPay
+
+  // Wave 14: Receipt prefix — PI only when settled (partly) with Convert wallet pool;
+  // everything else (cash/credit/transfer/wallet-deposit/complimentary) = RE.
+  const receiptPrefix = convertWalletPay > 0 ? 'PI' : 'RE'
 
   // Guard: re-verify each wallet pool balance before confirming
   if (totalWalletPay > 0) {

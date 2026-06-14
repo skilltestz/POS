@@ -65,7 +65,9 @@
       "Bash(gh pr *)",
       "Bash(cp \"/Users/burger/.claude/projects/-Users-burger-Downloads-Clinic-CRM/5a1b32b2-d941-4857-80d1-8fbb47442ae2/tool-results/mcp-47c41d34-0d70-4495-9d6b-0e07676c314b-generate_typescript_types-1781025067491.txt\" \"/Users/burger/Downloads/Clinic-CRM/types/database.ts\" && echo \"done\" && head -5 /Users/burger/Downloads/Clinic-CRM/types/database.ts)",
       "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); [print\\(h\\) for h in d.get\\('hooks',{}\\).get\\('PreToolUse',[]\\) if 'gateguard' in str\\(h\\).lower\\(\\)]\")",
-      "Read(//Users/burger/.gateguard/**)"
+      "Read(//Users/burger/.gateguard/**)",
+      "Bash(git --no-pager diff \"app/\\(frontend\\)/layout.tsx\")",
+      "Bash(git --no-pager diff \"app/\\(frontend\\)/frontend/customers/page.tsx\")"
     ]
   }
 }

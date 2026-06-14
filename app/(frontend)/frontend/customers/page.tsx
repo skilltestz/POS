@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
-import { Search, X, UserCircle, ShoppingCart, FileText, ClipboardList, Plus, Pencil, ChevronLeft, History, FolderLock } from 'lucide-react'
+import { Search, X, UserCircle, ShoppingCart, FileText, ClipboardList, Plus, Pencil, ChevronLeft, History, FolderLock, Printer } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import type { Tables } from '@/types/database'
 import { loadUserPermissions, can, FRONTEND_FEATURES, type AnyFeature } from '@/lib/permissions'
@@ -131,7 +131,7 @@ function MemberActionModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
       onClick={e => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
+      <div className={`bg-white rounded-2xl shadow-2xl w-full overflow-hidden ${view === 'history' || view === 'profile' ? 'max-w-3xl' : 'max-w-sm'}`}>
         <div className="relative flex flex-col items-center pt-7 pb-4 px-5 bg-gradient-to-b from-indigo-50 to-white border-b">
           {view !== 'menu' && (
             <button onClick={() => setView('menu')} className="absolute top-3 left-3 p-1.5 rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors">
@@ -174,11 +174,11 @@ function MemberActionModal({
             )}
           </div>
         ) : view === 'profile' ? (
-          <div className="p-4 max-h-[55vh] overflow-y-auto">
+          <div className="p-4 md:p-6 max-h-[75vh] overflow-y-auto">
             <ProfileTab member={member} />
           </div>
         ) : (
-          <div className="p-4 max-h-[55vh] overflow-y-auto">
+          <div className="p-4 md:p-6 max-h-[75vh] overflow-y-auto">
             <TransactionHistory member={member} />
           </div>
         )}
@@ -780,9 +780,15 @@ function EditMemberModal({
 
 interface PurchaseRecord {
   id: string
+  contract_no: string | null
   receipt_no: string | null
   created_at: string
   total: number | null
+  status: string
+  voided_at: string | null
+  void_reason: string | null
+  converted_at: string | null
+  convert_remark: string | null
   transaction_items: { display_name: string | null; sku_name: string | null; qty: number | null; unit: string | null }[]
 }
 
@@ -801,6 +807,8 @@ interface OpdRecord {
   opd_id: string | null
   created_at: string
   notes: string | null
+  status: string | null
+  void_reason: string | null
   opd_visit_purposes: { purpose: string }[]
   opd_visit_transactions: { transaction_id: string }[]
   opd_visit_job_orders: { job_order_id: string }[]
@@ -828,15 +836,16 @@ function TransactionHistory({ member }: { member: Member }) {
   const [opds, setOpds] = useState<OpdRecord[]>([])
   const [expandedOpd, setExpandedOpd] = useState<string | null>(null)
   const [opdDetails, setOpdDetails] = useState<Record<string, OpdDetail>>({})
+  const [selectedTags, setSelectedTags] = useState<Set<string>>(new Set())
 
   async function fetchPurchases() {
     setLoading(true)
     const { data, error } = await supabase
       .from('transactions')
-      .select('id, receipt_no, created_at, total, transaction_items(display_name, sku_name, qty, unit)')
+      .select('id, contract_no, receipt_no, created_at, total, status, voided_at, void_reason, converted_at, convert_remark, transaction_items(display_name, sku_name, qty, unit)')
       .eq('member_id', member.id)
-      .eq('status', 'confirmed')
-      .not('receipt_no', 'is', null)
+      .in('status', ['pending_approval', 'confirmed', 'void', 'converted'])
+      .or('receipt_no.not.is.null,status.eq.pending_approval')
       .gte('created_at', from + 'T00:00:00+07:00')
       .lte('created_at', to + 'T23:59:59+07:00')
       .order('created_at', { ascending: false })
@@ -852,7 +861,7 @@ function TransactionHistory({ member }: { member: Member }) {
         .from('job_orders')
         .select('id, job_order_no, created_at, doctor_id, job_order_items(sku_name, qty_used, unit_value), job_order_therapists(therapist_id), job_order_item_tasks(staff_id, staff_role)')
         .eq('member_id', member.id)
-        .eq('status', 'finish')
+        .in('status', ['confirmed', 'finish'])
         .gte('created_at', from + 'T00:00:00+07:00')
         .lte('created_at', to + 'T23:59:59+07:00')
         .order('created_at', { ascending: false }),
@@ -871,7 +880,7 @@ function TransactionHistory({ member }: { member: Member }) {
     setLoading(true)
     const { data, error } = await supabase
       .from('opd_visits')
-      .select('id, opd_id, created_at, notes, opd_visit_purposes(purpose), opd_visit_transactions(transaction_id), opd_visit_job_orders(job_order_id)')
+      .select('id, opd_id, created_at, notes, status, void_reason, opd_visit_purposes(purpose), opd_visit_transactions(transaction_id), opd_visit_job_orders(job_order_id)')
       .eq('member_id', member.id)
       .gte('created_at', from + 'T00:00:00+07:00')
       .lte('created_at', to + 'T23:59:59+07:00')
@@ -908,11 +917,34 @@ function TransactionHistory({ member }: { member: Member }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, from, to])
 
+  // Realtime: while OPD tab is open, reflect new sales/visits for this member immediately
+  useEffect(() => {
+    if (tab !== 'opd') return
+    const channel = supabase
+      .channel(`opd-history-${member.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'opd_visits', filter: `member_id=eq.${member.id}` }, () => fetchOpds())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions', filter: `member_id=eq.${member.id}` }, () => fetchOpds())
+      .subscribe()
+    const poll = setInterval(() => fetchOpds(), 15000)
+    return () => { supabase.removeChannel(channel); clearInterval(poll) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, member.id])
+
   const tabs = [
-    ['purchase', 'ซื้อสินค้า'],
-    ['joborder', 'Job Order'],
-    ['opd', 'OPD Log'],
+    ['purchase', 'ประวัติการซื้อ'],
+    ['joborder', 'ประวัติการใช้บริการ'],
+    ['opd', 'ประวัติ OPD'],
   ] as const
+
+  const OPD_TAG_ORDER = ['purchase', 'joborder', 'consult', 'follow_up', 'void'] as const
+  const OPD_TAG_LABEL: Record<string, string> = {
+    purchase: 'ซื้อสินค้า', joborder: 'ใช้บริการ', consult: 'ปรึกษา', follow_up: 'ติดตามผล', void: 'ยกเลิก',
+  }
+  const filteredOpds = opds.filter(o =>
+    selectedTags.size === 0
+    || (o.status === 'void' && selectedTags.has('void'))
+    || o.opd_visit_purposes?.some(p => selectedTags.has(p.purpose))
+  )
 
   return (
     <div className="space-y-4">
@@ -941,14 +973,32 @@ function TransactionHistory({ member }: { member: Member }) {
               {purchases.map(p => (
                 <div key={p.id} className="rounded-xl border border-gray-200 p-3 text-sm">
                   <div className="flex justify-between items-center mb-1">
-                    <span className="font-medium text-gray-800">Receipt: {p.receipt_no}</span>
-                    <span className="text-xs text-gray-400">{new Date(p.created_at).toLocaleDateString('th-TH')}</span>
+                    <span className="flex items-center gap-2">
+                      {p.status === 'pending_approval'
+                        ? <span className="font-medium text-gray-800">เลขที่ (CC): {p.contract_no}</span>
+                        : <span className="font-medium text-gray-800">Receipt: {p.receipt_no}</span>}
+                      {p.status === 'pending_approval' && <span className="text-[10px] bg-amber-50 text-amber-600 border border-amber-200 rounded-full px-2 py-0.5">รออนุมัติ</span>}
+                      {p.status === 'void' && <span className="text-[10px] bg-red-50 text-red-600 border border-red-200 rounded-full px-2 py-0.5">ยกเลิก</span>}
+                      {p.status === 'converted' && <span className="text-[10px] bg-violet-50 text-violet-600 border border-violet-200 rounded-full px-2 py-0.5">Convert</span>}
+                      {p.status === 'confirmed' && <span className="text-[10px] bg-green-50 text-green-600 border border-green-200 rounded-full px-2 py-0.5">ปกติ</span>}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {p.status === 'pending_approval' && !(p.contract_no ?? '').startsWith('CP') && (
+                        <button onClick={() => window.open(`/frontend/pos/invoice/${p.id}`, '_blank')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 transition-colors">
+                          <Printer size={12} /> พิมพ์ใบแจ้งหนี้
+                        </button>
+                      )}
+                      <span className="text-xs text-gray-400">{new Date(p.created_at).toLocaleDateString('th-TH')}</span>
+                    </span>
                   </div>
                   <ul className="text-xs text-gray-600 space-y-0.5">
                     {p.transaction_items.map((item, i) => (
                       <li key={i}>{item.display_name ?? item.sku_name} ×{item.qty} {item.unit}</li>
                     ))}
                   </ul>
+                  {p.status === 'void' && p.void_reason && <p className="text-[11px] text-red-500 mt-1">เหตุผลยกเลิก: {p.void_reason}</p>}
+                  {p.status === 'converted' && p.convert_remark && <p className="text-[11px] text-violet-500 mt-1">หมายเหตุ Convert: {p.convert_remark}</p>}
                 </div>
               ))}
             </div>
@@ -988,11 +1038,29 @@ function TransactionHistory({ member }: { member: Member }) {
       )}
 
       {!loading && tab === 'opd' && (
-        opds.length === 0
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5">
+            {OPD_TAG_ORDER.map(t => {
+              const active = selectedTags.has(t)
+              return (
+                <button key={t} type="button"
+                  onClick={() => setSelectedTags(prev => {
+                    const next = new Set(prev)
+                    if (next.has(t)) next.delete(t); else next.add(t)
+                    return next
+                  })}
+                  className={`text-[11px] rounded-full px-2.5 py-0.5 border transition-colors ${active ? (t === 'void' ? 'bg-red-600 text-white border-red-600' : 'bg-violet-600 text-white border-violet-600') : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>
+                  {OPD_TAG_LABEL[t]}
+                </button>
+              )
+            })}
+          </div>
+          {filteredOpds.length === 0
           ? <p className="text-center text-xs text-gray-400 py-4">ไม่มีรายการในช่วงนี้</p>
           : <div className="space-y-3">
-              {opds.map(opd => {
+              {filteredOpds.map(opd => {
                 const isExpanded = expandedOpd === opd.id
+                const isVoid = opd.status === 'void'
                 return (
                   <div key={opd.id} className="rounded-xl border border-gray-200 p-3 text-sm">
                     <div className="flex justify-between items-center mb-1">
@@ -1000,10 +1068,13 @@ function TransactionHistory({ member }: { member: Member }) {
                       <span className="text-xs text-gray-400">{new Date(opd.created_at).toLocaleDateString('th-TH')}</span>
                     </div>
                     <div className="flex flex-wrap gap-1 mb-1">
-                      {opd.opd_visit_purposes.map((p, i) => (
-                        <span key={i} className="text-[10px] bg-blue-50 text-blue-600 border border-blue-200 rounded-full px-2 py-0.5">{p.purpose}</span>
-                      ))}
+                      {isVoid
+                        ? <span className="text-[10px] bg-red-50 text-red-600 border border-red-200 rounded-full px-2 py-0.5">ยกเลิก</span>
+                        : opd.opd_visit_purposes.map((p, i) => (
+                            <span key={i} className="text-[10px] bg-blue-50 text-blue-600 border border-blue-200 rounded-full px-2 py-0.5">{OPD_TAG_LABEL[p.purpose] ?? p.purpose}</span>
+                          ))}
                     </div>
+                    {isVoid && opd.void_reason && <p className="text-[11px] text-red-500 mb-1">เหตุผลยกเลิก: {opd.void_reason}</p>}
                     {opd.notes && <p className="text-xs text-gray-500 mb-1">{opd.notes}</p>}
                     <button type="button"
                       onClick={async () => {
@@ -1039,7 +1110,8 @@ function TransactionHistory({ member }: { member: Member }) {
                   </div>
                 )
               })}
-            </div>
+            </div>}
+        </div>
       )}
     </div>
   )
@@ -1130,13 +1202,15 @@ export default function CustomersPage() {
       <div className="border-b bg-white px-5 py-4 space-y-3">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold text-gray-900">ลูกค้า</h1>
-          <button
-            onClick={() => router.push('/frontend/members/new')}
-            className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 transition-colors"
-          >
-            <Plus size={15} />
-            เปิด HN
-          </button>
+          {perms !== null && can(perms, FRONTEND_FEATURES.CREATE_MEMBER) && (
+            <button
+              onClick={() => router.push('/frontend/members/new')}
+              className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 transition-colors"
+            >
+              <Plus size={15} />
+              เปิด HN
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-3">

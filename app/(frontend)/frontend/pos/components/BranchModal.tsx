@@ -97,8 +97,8 @@ export default function BranchModal({ splits, allBranches, total: totalProp, onC
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600"><X size={20} /></button>
         </div>
 
-        <div className="flex flex-1 overflow-hidden">
-          <div className="w-1/2 border-r flex flex-col">
+        <div className="flex flex-col md:flex-row flex-1 overflow-y-auto md:overflow-hidden">
+          <div className="w-full md:w-1/2 md:border-r flex flex-col">
             <div className="px-4 py-2 bg-emerald-50 border-b flex-shrink-0 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wide">Selected</span>
@@ -113,7 +113,7 @@ export default function BranchModal({ splits, allBranches, total: totalProp, onC
                 <button onClick={() => setUnit('thb')} className={`px-2 py-1 ${unit === 'thb' ? 'bg-emerald-600 text-white' : 'bg-white text-gray-500'}`}>฿</button>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+            <div className="max-h-[35vh] md:max-h-none md:flex-1 overflow-y-auto divide-y divide-gray-100">
               {localSplits.length === 0 ? (
                 <p className="text-center text-xs text-gray-400 py-8">ไม่ระบุสาขา</p>
               ) : (
@@ -156,7 +156,7 @@ export default function BranchModal({ splits, allBranches, total: totalProp, onC
             )}
           </div>
 
-          <div className="w-1/2 flex flex-col">
+          <div className="w-full md:w-1/2 flex flex-col border-t md:border-t-0">
             <div className="px-4 py-2 bg-indigo-50 border-b flex-shrink-0">
               <span className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">Branch</span>
             </div>
@@ -170,7 +170,7 @@ export default function BranchModal({ splits, allBranches, total: totalProp, onC
                 />
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+            <div className="max-h-[35vh] md:max-h-none md:flex-1 overflow-y-auto divide-y divide-gray-100">
               {availableBranches.length === 0 ? (
                 <p className="text-center text-xs text-gray-400 py-8">ไม่มีสาขาเพิ่ม</p>
               ) : (

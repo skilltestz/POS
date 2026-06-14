@@ -5,8 +5,8 @@ import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
-import ReportShell, { Th, Td } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, toISO } from '../../_components/report-utils'
+import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
+import { currentMonthRange, fmt, toISO, useTableSort } from '../../_components/report-utils'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -361,6 +361,7 @@ export default function DoctorConsultDfPage() {
   // ── Totals ───────────────────────────────────────────────────────────────────
   const totalConsult = r2(rows.reduce((s, r) => s + (r.consultAmount ?? 0), 0))
   const totalDf = r2(rows.reduce((s, r) => s + (r.dfAmount ?? 0), 0))
+  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'datetime', 'desc')
 
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
@@ -377,29 +378,29 @@ export default function DoctorConsultDfPage() {
         <table className="w-full text-xs whitespace-nowrap">
           <thead>
             <tr className="border-b border-gray-200 bg-gray-50">
-              <Th>ประเภท</Th>
-              <Th>วันที่เวลา (BKK)</Th>
-              <Th>Transaction No.</Th>
+              <SortableTh active={sortKey === 'kind'} dir={sortDir} onClick={() => toggleSort('kind')}>ประเภท</SortableTh>
+              <SortableTh active={sortKey === 'datetime'} dir={sortDir} onClick={() => toggleSort('datetime')}>วันที่เวลา (BKK)</SortableTh>
+              <SortableTh active={sortKey === 'txNo'} dir={sortDir} onClick={() => toggleSort('txNo')}>Transaction No.</SortableTh>
               <Th>Receipt No.</Th>
               <Th>Job Order ID</Th>
-              <Th>ชื่อแพทย์</Th>
-              <Th>Doctor Group</Th>
+              <SortableTh active={sortKey === 'doctor'} dir={sortDir} onClick={() => toggleSort('doctor')}>ชื่อแพทย์</SortableTh>
+              <SortableTh active={sortKey === 'doctorGroup'} dir={sortDir} onClick={() => toggleSort('doctorGroup')}>Doctor Group</SortableTh>
               <Th>บริการ</Th>
               <Th>SKU Kind</Th>
-              <Th>Category</Th>
+              <SortableTh active={sortKey === 'categoryName'} dir={sortDir} onClick={() => toggleSort('categoryName')}>Category</SortableTh>
               <Th>Group</Th>
               <Th>Type</Th>
               <Th>Bundle Code</Th>
               <Th>Service ID</Th>
-              <Th>Net Amount</Th>
+              <SortableTh active={sortKey === 'netAmount'} dir={sortDir} onClick={() => toggleSort('netAmount')}>Net Amount</SortableTh>
               <Th>%Consult</Th>
-              <Th>Consult ฿</Th>
+              <SortableTh active={sortKey === 'consultAmount'} dir={sortDir} onClick={() => toggleSort('consultAmount')}>Consult ฿</SortableTh>
               <Th>%DF</Th>
-              <Th>DF ฿</Th>
+              <SortableTh active={sortKey === 'dfAmount'} dir={sortDir} onClick={() => toggleSort('dfAmount')}>DF ฿</SortableTh>
             </tr>
           </thead>
           <tbody>
-            {rows.map(r => (
+            {sorted.map(r => (
               <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
                 <Td>
                   <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${

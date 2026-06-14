@@ -210,6 +210,7 @@ export default function ApprovalsPage() {
       if (hasCC && hasCP) setContractFilter('both')
       else if (hasCP) setContractFilter('cp')
       else setContractFilter('cc')
+      if (!hasCC && !hasCP) setTab('approved')
     }
     loadPerms()
   }, [])
@@ -217,6 +218,7 @@ export default function ApprovalsPage() {
   const canSeeCC = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_CC) : false
   const canSeeCP = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_CP) : false
   const canEditDate = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_EDIT_DATE) : false
+  const canPrintReceipt = userPerms ? can(userPerms, BACKEND_FEATURES.APPROVALS_PRINT_RECEIPT) : false
 
   const load = useCallback(async () => {
     // Wait for perms + branch to be loaded before querying
@@ -342,7 +344,7 @@ export default function ApprovalsPage() {
       </div>
 
       <div className="flex gap-0 border-b mb-4">
-        {TAB_CONFIG.map(({ key, label, icon, color }) => (
+        {TAB_CONFIG.filter(({ key }) => (canSeeCC || canSeeCP) || key === 'approved').map(({ key, label, icon, color }) => (
           <button key={key} onClick={() => setTab(key)}
             className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors ${
               tab === key ? `${color} bg-transparent` : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -511,7 +513,7 @@ export default function ApprovalsPage() {
                         <p className="text-sm text-gray-700">{tx.notes}</p>
                       </div>
                     )}
-                    {tab === 'approved' && (canEditDate || !(tx.contract_no ?? '').startsWith('CP')) && (
+                    {tab === 'approved' && (canEditDate || (canPrintReceipt && !(tx.contract_no ?? '').startsWith('CP'))) && (
                       <div className="pt-2 border-t border-gray-200 flex items-center gap-2">
                         {canEditDate && (
                           <button onClick={() => setEditDateTx(tx)}
@@ -519,7 +521,7 @@ export default function ApprovalsPage() {
                             <CalendarClock size={15} /> แก้ไขวันทำรายการ
                           </button>
                         )}
-                        {!(tx.contract_no ?? '').startsWith('CP') && (
+                        {canPrintReceipt && !(tx.contract_no ?? '').startsWith('CP') && (
                           <button onClick={() => window.open(`/backend/approvals/receipt/${tx.id}`, '_blank')}
                             className="inline-flex items-center gap-1.5 rounded-xl border-2 border-emerald-600 px-4 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50 transition-colors">
                             <Printer size={15} /> Print Receipt

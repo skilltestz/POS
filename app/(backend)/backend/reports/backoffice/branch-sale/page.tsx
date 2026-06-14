@@ -5,8 +5,8 @@ import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
-import ReportShell, { Th, Td } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, fmtDate, toISO, cashSum, type PaymentForRatio } from '../../_components/report-utils'
+import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
+import { currentMonthRange, fmt, fmtDate, toISO, cashSum, useTableSort, type PaymentForRatio } from '../../_components/report-utils'
 
 interface RawTx {
   id: string
@@ -107,6 +107,7 @@ export default function BranchSaleReportPage() {
   }
 
   const total = rows.reduce((s, r) => s + r.value, 0)
+  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
 
   return (
     <ReportShell
@@ -126,15 +127,15 @@ export default function BranchSaleReportPage() {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-200">
-            <Th>วันที่คีย์</Th>
-            <Th>สาขาเปิดบิล</Th>
-            <Th>สาขายอดเข้า</Th>
-            <Th>เลขที่ธุรกรรม</Th>
-            <Th>Performance เงินสด</Th>
+            <SortableTh active={sortKey === 'created_at'} dir={sortDir} onClick={() => toggleSort('created_at')}>วันที่คีย์</SortableTh>
+            <SortableTh active={sortKey === 'openBranch'} dir={sortDir} onClick={() => toggleSort('openBranch')}>สาขาเปิดบิล</SortableTh>
+            <SortableTh active={sortKey === 'revenueBranch'} dir={sortDir} onClick={() => toggleSort('revenueBranch')}>สาขายอดเข้า</SortableTh>
+            <SortableTh active={sortKey === 'transaction_no'} dir={sortDir} onClick={() => toggleSort('transaction_no')}>เลขที่ธุรกรรม</SortableTh>
+            <SortableTh active={sortKey === 'value'} dir={sortDir} onClick={() => toggleSort('value')}>Performance เงินสด</SortableTh>
           </tr>
         </thead>
         <tbody>
-          {rows.map(r => (
+          {sorted.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.openBranch}</Td>

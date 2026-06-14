@@ -18,6 +18,7 @@ const PROTECTED_PATHS: [string, AnyFeature][] = [
 
 function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
   const [profile, setProfile] = useState<{ full_name: string; username: string } | null>(null)
   const [perms, setPerms] = useState<Set<AnyFeature> | null>(null)
   const [pendingJoCount, setPendingJoCount] = useState(0)
@@ -113,6 +114,8 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
   )
 
   const isProtectedPath = PROTECTED_PATHS.some(([path]) => pathname.startsWith(path))
+  const matchedProtected = PROTECTED_PATHS.find(([path]) => pathname.startsWith(path))
+  const blockedByPerm = !!matchedProtected && perms !== null && !can(perms, matchedProtected[1])
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -121,13 +124,13 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-30 w-64 transform bg-white shadow-lg transition-transform duration-300 md:relative md:translate-x-0 ${
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`print:hidden fixed inset-y-0 left-0 z-30 w-64 transform bg-white shadow-lg transition-transform duration-300 ${
+          desktopSidebarOpen ? 'md:relative md:translate-x-0' : 'md:hidden'
+        } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="flex h-16 items-center justify-between border-b px-4">
           <div>
-            <h2 className="text-lg font-bold text-gray-900">Longme Cloud</h2>
+            <h2 className="text-lg font-bold text-gray-900">Medis Cloud</h2>
             <span className="text-xs text-indigo-600 font-medium">Frontend</span>
           </div>
           <button onClick={() => setSidebarOpen(false)} className="md:hidden text-gray-500">
@@ -184,11 +187,16 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="flex h-16 items-center justify-between border-b bg-white px-4 md:px-6 shadow-sm gap-3">
+        <header className="print:hidden flex h-16 items-center justify-between border-b bg-white px-4 md:px-6 shadow-sm gap-3">
           <button onClick={() => setSidebarOpen(true)} className="md:hidden text-gray-600">
             <Menu size={20} />
           </button>
-          <div className="hidden md:block" />
+          <button
+            onClick={() => setDesktopSidebarOpen(o => !o)}
+            className="hidden md:block p-1.5 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+          >
+            <Menu size={20} />
+          </button>
 
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2 text-sm text-gray-600">
@@ -200,7 +208,7 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="flex-1 overflow-auto">
-          {isProtectedPath && perms === null ? (
+          {(isProtectedPath && perms === null) || blockedByPerm ? (
             <div className="flex h-full items-center justify-center">
               <div className="w-6 h-6 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin" />
             </div>

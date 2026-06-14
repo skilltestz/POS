@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase-browser'
 import { useRouter, usePathname } from 'next/navigation'
 import {
-  UserCircle, ChevronDown, ChevronRight,
+  UserCircle, ChevronDown, ChevronRight, ChevronLeft,
   LayoutGrid, BarChart2, GitBranch, Package,
   Boxes, Users, LogOut, Menu,
   ClipboardCheck, SlidersHorizontal, Upload, Ban,
@@ -40,6 +40,8 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
         { label: 'ค่ามือแพทย์ (DF)', href: '/backend/reports/backoffice/doctor-df' },
         { label: 'ค่ามือผู้ช่วยแพทย์ (Therapist)', href: '/backend/reports/backoffice/therapist-task' },
         { label: 'รับชำระเงินรายวัน', href: '/backend/reports/backoffice/daily-payment' },
+        { label: 'ประวัติการยกเลิกใบเสร็จ', href: '/backend/reports/backoffice/receipt-void-history' },
+        { label: 'ประวัติการ Convert', href: '/backend/reports/backoffice/convert-history' },
       ],
     })
   }
@@ -48,6 +50,7 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
     const items: NavLeaf[] = []
     if (can(perms, BACKEND_FEATURES.REPORT_SPECIAL_CUSTOMERS))
       items.push({ label: 'ข้อมูลลูกค้า', href: '/backend/reports/special/customers' })
+    items.push({ label: 'คงเหลือบริการ', href: '/backend/reports/special/servicebalance' })
     if (items.length > 0) groups.push({ label: 'Special Report', items })
   }
 
@@ -273,6 +276,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
   const [profile, setProfile] = useState<{ full_name: string; username: string } | null>(null)
   const [perms, setPerms] = useState<Set<AnyFeature> | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false)
   const [pendingCount, setPendingCount] = useState(0)
   const router = useRouter()
   const pathname = usePathname()
@@ -372,93 +376,36 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
   ].filter(Boolean) as { href: string; label: string; icon: React.ElementType }[] : []
 
   const Sidebar = () => (
-    <aside className="w-64 bg-slate-900 text-white flex flex-col h-full overflow-hidden">
-      <div className="flex h-16 items-center justify-between px-4 border-b border-slate-700 flex-shrink-0">
-        <div>
-          <h2 className="text-lg font-bold">Longme Cloud</h2>
-          <span className="text-xs text-slate-400">Backend</span>
-        </div>
-        <div className="flex items-center gap-1.5 text-xs text-slate-400">
-          <UserCircle size={15} />
-          <span className="truncate max-w-[80px]">{profile?.full_name ?? '...'}</span>
+    <aside className={`print:hidden ${desktopCollapsed ? 'w-12' : 'w-64'} bg-slate-900 text-white flex flex-col h-full overflow-hidden transition-[width] duration-200`}>
+      <div className={`flex h-16 items-center ${desktopCollapsed ? 'justify-center' : 'justify-between'} px-4 border-b border-slate-700 flex-shrink-0`}>
+        {!desktopCollapsed && (
+          <div>
+            <h2 className="text-lg font-bold">Medis Cloud</h2>
+            <span className="text-xs text-slate-400">Backend</span>
+          </div>
+        )}
+        <div className={`flex items-center ${desktopCollapsed ? '' : 'gap-1.5 text-xs text-slate-400'}`}>
+          {!desktopCollapsed && (
+            <>
+              <UserCircle size={15} />
+              <span className="truncate max-w-[80px]">{profile?.full_name ?? '...'}</span>
+            </>
+          )}
+          <button
+            onClick={() => setDesktopCollapsed(c => !c)}
+            className={`${desktopCollapsed ? '' : 'ml-2'} p-1.5 rounded text-slate-400 hover:text-white hover:bg-slate-700 transition-colors`}
+          >
+            {desktopCollapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+          </button>
         </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-        {staticLinks.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href
-          const isApprovals = href === '/backend/approvals'
-          return (
-            <Link
-              key={href}
-              href={href}
-              onClick={() => setSidebarOpen(false)}
-              className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                active ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <Icon size={16} />
-              <span className="flex-1">{label}</span>
-              {isApprovals && pendingCount > 0 && (
-                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-xs font-bold">
-                  {pendingCount > 99 ? '99+' : pendingCount}
-                </span>
-              )}
-            </Link>
-          )
-        })}
-
-        {reportSections.length > 0 && (
-          <>
-            <div className="pt-2 pb-1">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">รายงาน</p>
-            </div>
-            {reportSections.map(section => (
-              <ExpandableSection key={section.label} section={section} pathname={pathname} />
-            ))}
-          </>
-        )}
-
-        {sections.length > 0 && (
-          <>
-            <div className="pt-2 pb-1">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">สินค้า &amp; บริการ</p>
-            </div>
-            {sections.map(section => (
-              <ExpandableSection key={section.label} section={section} pathname={pathname} />
-            ))}
-          </>
-        )}
-
-        {importSections.length > 0 && (
-          <>
-            <div className="pt-2 pb-1">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">นำเข้าข้อมูล</p>
-            </div>
-            {importSections.map(section => (
-              <ExpandableSection key={section.label} section={section} pathname={pathname} />
-            ))}
-          </>
-        )}
-
-        {customerSections.length > 0 && (
-          <>
-            <div className="pt-2 pb-1">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
-            </div>
-            {customerSections.map(section => (
-              <ExpandableSection key={section.label} section={section} pathname={pathname} />
-            ))}
-          </>
-        )}
-
-        {bottomLinks.length > 0 && (
-          <>
-            <div className="pt-2 pb-1">
-              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
-            </div>
-            {bottomLinks.map(({ href, label, icon: Icon }) => {
+      {!desktopCollapsed && (
+        <>
+          <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+            {staticLinks.map(({ href, label, icon: Icon }) => {
               const active = pathname === href
+              const isApprovals = href === '/backend/approvals'
               return (
                 <Link
                   key={href}
@@ -469,31 +416,104 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
                   }`}
                 >
                   <Icon size={16} />
-                  {label}
+                  <span className="flex-1">{label}</span>
+                  {isApprovals && pendingCount > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-xs font-bold">
+                      {pendingCount > 99 ? '99+' : pendingCount}
+                    </span>
+                  )}
                 </Link>
               )
             })}
-          </>
-        )}
-      </nav>
 
-      <div className="border-t border-slate-700 p-3 space-y-2 flex-shrink-0">
-        {canAccessFrontend(perms) && (
-        <button
-          onClick={() => router.push('/select-portal')}
-          className="w-full rounded-lg bg-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-600 transition-colors"
-        >
-          เปลี่ยนระบบ
-        </button>
-        )}
-        <button
-          onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-900/40 px-4 py-2 text-sm text-red-400 hover:bg-red-900/60 transition-colors"
-        >
-          <LogOut size={14} />
-          ออกจากระบบ
-        </button>
-      </div>
+            {reportSections.length > 0 && (
+              <>
+                <div className="pt-2 pb-1">
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">รายงาน</p>
+                </div>
+                {reportSections.map(section => (
+                  <ExpandableSection key={section.label} section={section} pathname={pathname} />
+                ))}
+              </>
+            )}
+
+            {sections.length > 0 && (
+              <>
+                <div className="pt-2 pb-1">
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">สินค้า &amp; บริการ</p>
+                </div>
+                {sections.map(section => (
+                  <ExpandableSection key={section.label} section={section} pathname={pathname} />
+                ))}
+              </>
+            )}
+
+            {importSections.length > 0 && (
+              <>
+                <div className="pt-2 pb-1">
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">นำเข้าข้อมูล</p>
+                </div>
+                {importSections.map(section => (
+                  <ExpandableSection key={section.label} section={section} pathname={pathname} />
+                ))}
+              </>
+            )}
+
+            {customerSections.length > 0 && (
+              <>
+                <div className="pt-2 pb-1">
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
+                </div>
+                {customerSections.map(section => (
+                  <ExpandableSection key={section.label} section={section} pathname={pathname} />
+                ))}
+              </>
+            )}
+
+            {bottomLinks.length > 0 && (
+              <>
+                <div className="pt-2 pb-1">
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
+                </div>
+                {bottomLinks.map(({ href, label, icon: Icon }) => {
+                  const active = pathname === href
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      onClick={() => setSidebarOpen(false)}
+                      className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                        active ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <Icon size={16} />
+                      {label}
+                    </Link>
+                  )
+                })}
+              </>
+            )}
+          </nav>
+
+          <div className="border-t border-slate-700 p-3 space-y-2 flex-shrink-0">
+            {canAccessFrontend(perms) && (
+            <button
+              onClick={() => router.push('/select-portal')}
+              className="w-full rounded-lg bg-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-600 transition-colors"
+            >
+              เปลี่ยนระบบ
+            </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-900/40 px-4 py-2 text-sm text-red-400 hover:bg-red-900/60 transition-colors"
+            >
+              <LogOut size={14} />
+              ออกจากระบบ
+            </button>
+          </div>
+        </>
+      )}
     </aside>
   )
 
@@ -514,11 +534,11 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
       )}
 
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="flex md:hidden h-14 items-center gap-3 border-b bg-slate-900 px-4">
+        <header className="print:hidden flex md:hidden h-14 items-center gap-3 border-b bg-slate-900 px-4">
           <button onClick={() => setSidebarOpen(true)} className="text-white">
             <Menu size={20} />
           </button>
-          <span className="text-sm font-bold text-white">Longme Cloud Backend</span>
+          <span className="text-sm font-bold text-white">Medis Cloud Backend</span>
         </header>
 
         <main className="flex-1 overflow-auto">

@@ -91,7 +91,7 @@ function LoginForm() {
   return (
     <div className="rounded-2xl border border-gray-200 bg-white p-8 shadow-lg">
       <div className="mb-8 text-center">
-        <h1 className="text-2xl font-bold text-gray-900">Longme Cloud</h1>
+        <h1 className="text-2xl font-bold text-gray-900">Medis Cloud</h1>
         <p className="mt-1 text-sm text-gray-500">ระบบจัดการคลินิก</p>
       </div>
 

@@ -4,8 +4,8 @@ import { useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
-import ReportShell, { Th, Td } from '../../_components/ReportShell'
-import { currentMonthRange, fmtDate, toISO } from '../../_components/report-utils'
+import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
+import { currentMonthRange, fmtDate, toISO, useTableSort } from '../../_components/report-utils'
 import type { Tables } from '@/types/database'
 
 type Member = Tables<'members'> & {
@@ -47,6 +47,7 @@ export default function SpecialCustomersPage() {
   const [searching, setSearching] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [searched, setSearched] = useState(false)
+  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
 
   const handleSearch = async () => {
     setSearching(true)
@@ -108,24 +109,24 @@ export default function SpecialCustomersPage() {
       <table className="w-full">
         <thead className="sticky top-0">
           <tr>
-            <Th>สร้างเมื่อ</Th>
+            <SortableTh active={sortKey === 'created_at'} dir={sortDir} onClick={() => toggleSort('created_at')}>สร้างเมื่อ</SortableTh>
             <Th>สาขา</Th>
-            <Th>ชื่อ-นามสกุล</Th>
-            <Th>เพศ</Th>
+            <SortableTh active={sortKey === 'first_name'} dir={sortDir} onClick={() => toggleSort('first_name')}>ชื่อ-นามสกุล</SortableTh>
+            <SortableTh active={sortKey === 'gender'} dir={sortDir} onClick={() => toggleSort('gender')}>เพศ</SortableTh>
             <Th>วันเกิด</Th>
             <Th>อายุ</Th>
-            <Th>เบอร์โทรหลัก</Th>
+            <SortableTh active={sortKey === 'phone'} dir={sortDir} onClick={() => toggleSort('phone')}>เบอร์โทรหลัก</SortableTh>
             <Th>เบอร์โทรสำรอง</Th>
             <Th>E-mail</Th>
             <Th>Line ID</Th>
-            <Th>สัญชาติ</Th>
+            <SortableTh active={sortKey === 'nationality'} dir={sortDir} onClick={() => toggleSort('nationality')}>สัญชาติ</SortableTh>
             <Th>ที่อยู่</Th>
             <Th>รู้จักผ่าน</Th>
             <Th>จองผ่าน</Th>
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-50">
-          {rows.map(m => (
+          {sorted.map(m => (
             <tr key={m.id} className="hover:bg-gray-50 transition-colors">
               <Td>{fmtDate(m.created_at)}</Td>
               <Td>

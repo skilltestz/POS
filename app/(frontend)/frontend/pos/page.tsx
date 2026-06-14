@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import { useBranch } from '@/lib/branch-context'
-import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen, Pencil } from 'lucide-react'
+import { Search, Plus, Minus, X, ShoppingCart, Printer, Clock, ArrowLeftRight, Users, CreditCard, Building2, Stethoscope, UserCheck, PackageOpen, Pencil, ChevronLeft } from 'lucide-react'
 import type { Tables } from '@/types/database'
 import type { MemberSnap, SkuRow, CartItem, BranchSplit, ConsultEntry, PaymentLine, ClinicStaff, BranchSnap, PaymentChannel, ComplimentaryType, Agency, UserSnap, BundleRaw, ConsultItem, DoctorGroupRate, DoctorGroupDefault } from './pos-types'
 import { bundleToSkuRow } from './pos-types'
@@ -45,6 +45,19 @@ function isLive(sku: Tables<'skus'>) {
 }
 
 function fmt(n: number) { return n.toLocaleString('th-TH', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) }
+
+// Build a compact page list: 1 … around-current … last
+function pageNumbers(current: number, count: number): (number | '…')[] {
+  if (count <= 7) return Array.from({ length: count }, (_, i) => i + 1)
+  const pages: (number | '…')[] = [1]
+  const start = Math.max(2, current - 1)
+  const end = Math.min(count - 1, current + 1)
+  if (start > 2) pages.push('…')
+  for (let p = start; p <= end; p++) pages.push(p)
+  if (end < count - 1) pages.push('…')
+  pages.push(count)
+  return pages
+}
 
 const inputCls = 'text-gray-900 placeholder-gray-400'
 const selectCls = 'rounded-lg border border-gray-300 text-sm px-2 py-1.5 bg-white text-gray-900 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-40'
@@ -115,6 +128,11 @@ export default function PosPage() {
   // Wallet balance — split into deposit / convert pools (Wave 11), refetched when member changes
   const [walletBalances, setWalletBalances] = useState<{ deposit: number; convert: number } | null>(null)
 
+  // SKU pagination (Wave 16 Task 3.1) + mobile step flow (Task 3.3)
+  const [skuPage, setSkuPage] = useState(1)
+  const [mobileStep, setMobileStep] = useState<'browse' | 'cart'>('browse')
+  const skuScrollRef = useRef<HTMLDivElement>(null)
+
   // Save
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -123,7 +141,8 @@ export default function PosPage() {
   const holdTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const startHold = (fn: () => void) => { fn(); holdTimerRef.current = setInterval(fn, 120) }
   const stopHold = () => { if (holdTimerRef.current) { clearInterval(holdTimerRef.current); holdTimerRef.current = null } }
-  const [savedTx, setSavedTx] = useState<{ contractNo: string; total: number; memberName: string } | null>(null)
+  const [savedTx, setSavedTx] = useState<{ id: string; contractNo: string; total: number; memberName: string } | null>(null)
+  const [showConsultWarn, setShowConsultWarn] = useState(false)
 
   // Load everything on mount
   useEffect(() => {
@@ -297,6 +316,11 @@ export default function PosPage() {
     }
     return true
   })
+  const SKU_PAGE_SIZE = 20
+  const skuPageCount = Math.max(1, Math.ceil(visibleSkus.length / SKU_PAGE_SIZE))
+  const pagedSkus = visibleSkus.slice((skuPage - 1) * SKU_PAGE_SIZE, skuPage * SKU_PAGE_SIZE)
+  useEffect(() => { setSkuPage(1) }, [kindFilter, catFilter, groupFilter, typeFilter, skuSearch])
+  useEffect(() => { skuScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' }) }, [skuPage])
 
   // Cart ops
   const addToCart = (sku: SkuRow, qty = 1, unitPrice = sku.price) => {
@@ -461,7 +485,7 @@ export default function PosPage() {
   const paid = paymentLines.reduce((sum, l) => sum + l.amount, 0)
 
   // Confirm
-  const handleConfirm = async () => {
+  const handleConfirm = async (forceNoConsult = false) => {
     if (saving) return
     if (!selectedMember) { setError('กรุณาเลือกสมาชิก'); return }
     if (cart.length === 0) { setError('ไม่มีรายการในตะกร้า'); return }
@@ -479,6 +503,10 @@ export default function PosPage() {
       if (convertPay > walletBalances.convert + 0.01) {
         setError(`วงเงิน Convert ไม่เพียงพอ (มี ฿${fmt(walletBalances.convert)} / จ่าย ฿${fmt(convertPay)})`); return
       }
+    }
+    // Wave 14 Task 1: warn when no consulting doctor selected
+    if (!forceNoConsult && consultEntries.filter(c => !!c.staffId).length === 0) {
+      setShowConsultWarn(true); return
     }
     setError(''); setSaving(true)
     try {
@@ -741,7 +769,7 @@ export default function PosPage() {
       setSaving(false); return
     }
     const result = await res.json()
-    setSavedTx({ contractNo: result.contract_no, total, memberName: `${selectedMember.first_name} ${selectedMember.last_name}` })
+    setSavedTx({ id: result.tx_id, contractNo: result.contract_no, total, memberName: `${selectedMember.first_name} ${selectedMember.last_name}` })
     } catch (err) {
       handleDbError(err, 'บันทึกการขาย')
     } finally {
@@ -752,6 +780,7 @@ export default function PosPage() {
   const handleNewSale = () => {
     setCart([]); setDiscountInput(''); setDiscountMode('amount'); setNotes('')
     setSelectedMember(null); setConsultEntries([]); setPaymentLines([]); setSavedTx(null)
+    setMobileStep('browse')
     const revBranch = (userDefaultBranchId ? allBranches.find(b => b.id === userDefaultBranchId) : null) ?? selectedBranch
     if (revBranch) setBranchSplits([{ branchId: revBranch.id, branchName: revBranch.name, branchCode: revBranch.code, sharePct: 100, amount: Math.round(total * 10000) / 10000 }])
     setSalesAssignment({})
@@ -774,7 +803,9 @@ export default function PosPage() {
           </div>
           <div className="flex gap-3">
             <button onClick={handleNewSale} className="flex-1 rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-700 transition-colors">ขายรายการใหม่</button>
-            <button onClick={() => window.print()} className="flex items-center gap-1.5 rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-600 hover:bg-gray-50 transition-colors"><Printer size={15} />พิมพ์</button>
+            {!savedTx.contractNo.startsWith('CP') && (
+              <button onClick={() => window.open(`/frontend/pos/invoice/${savedTx.id}`, '_blank')} className="flex items-center gap-1.5 rounded-xl border border-gray-300 px-4 py-3 text-sm text-gray-600 hover:bg-gray-50 transition-colors"><Printer size={15} />พิมพ์ใบแจ้งหนี้</button>
+            )}
           </div>
         </div>
       </div>
@@ -792,6 +823,18 @@ export default function PosPage() {
       {showBranchModal && <BranchModal splits={branchSplits} allBranches={allBranches} total={total} onChange={setBranchSplits} onClose={() => setShowBranchModal(false)} />}
       {showConsultModal && <ConsultModal consults={consultEntries} allDoctors={allStaff.filter(s => s.role === 'doctor')} consultItems={consultItems} doctorGroupRates={doctorGroupRates} doctorGroupDefaults={doctorGroupDefaults} onChange={setConsultEntries} onClose={() => setShowConsultModal(false)} />}
       {showPayModal && <PaymentModal total={total} lines={paymentLines} channels={paymentChannels} complimentaryTypes={complimentaryTypes} walletBalances={walletBalances} onChange={setPaymentLines} onClose={() => setShowPayModal(false)} />}
+      {showConsultWarn && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-sm p-6 text-center space-y-5">
+            <h3 className="text-lg font-bold text-gray-900">ยังไม่ได้เลือกแพทย์ที่ปรึกษา</h3>
+            <p className="text-sm text-gray-600">ยังไม่ได้เลือกแพทย์ที่ปรึกษา (Consult) ต้องการส่งธุรกรรมโดยไม่มีแพทย์หรือไม่?</p>
+            <div className="flex gap-3">
+              <button onClick={() => setShowConsultWarn(false)} className="flex-1 rounded-xl border border-gray-300 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors">แก้ไข</button>
+              <button onClick={() => { setShowConsultWarn(false); handleConfirm(true) }} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 transition-colors">ยืนยัน</button>
+            </div>
+          </div>
+        </div>
+      )}
       {showSalesAgencyModal && (
         <SalesAgencyModal
           cart={cart}
@@ -843,11 +886,24 @@ export default function PosPage() {
 
       <div className="flex h-full overflow-hidden bg-gray-100">
         {/* SKU Browser */}
-        <div className="flex flex-col flex-1 overflow-hidden bg-white border-r border-gray-200">
+        <div className={`${mobileStep === 'cart' ? 'hidden md:flex' : 'flex'} relative flex-col flex-1 overflow-hidden bg-white border-r border-gray-200`}>
           <div className="border-b px-4 py-3 space-y-2.5 flex-shrink-0">
-            <div className="flex items-center justify-between">
-              <h1 className="text-lg font-bold text-gray-900">POS</h1>
-              {kindFilter && <span className="text-xs text-gray-400">{visibleSkus.length} รายการ</span>}
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="text-lg font-bold text-gray-900 flex-shrink-0">POS</h1>
+              {selectedMember ? (
+                <button onClick={() => setShowMemberModal(true)} className="flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 pl-1.5 pr-2.5 py-1 min-w-0 hover:border-indigo-300 transition-colors">
+                  <div className="w-7 h-7 rounded-full overflow-hidden flex-shrink-0"><MemberAvatar gender={selectedMember.gender} /></div>
+                  <div className="min-w-0 text-left">
+                    <p className="text-xs font-semibold text-gray-900 leading-none truncate">{selectedMember.first_name} {selectedMember.last_name}</p>
+                    <p className="text-[9px] font-mono text-indigo-500 mt-0.5 truncate">{selectedMember.member_code}</p>
+                  </div>
+                  <ArrowLeftRight size={13} className="text-gray-400 flex-shrink-0" />
+                </button>
+              ) : (
+                <button onClick={() => setShowMemberModal(true)} className="flex items-center gap-1.5 rounded-xl border-2 border-dashed border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-400 hover:border-red-300 hover:text-red-500 transition-colors flex-shrink-0">
+                  <Users size={14} /> เลือกสมาชิก <span className="text-red-400">*</span>
+                </button>
+              )}
             </div>
             <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
               {KIND_TABS.map(k => (
@@ -865,14 +921,21 @@ export default function PosPage() {
               </>
             )}
           </div>
-          <div className="flex-1 overflow-y-auto p-4">
-            {!kindFilter ? (
+          <div ref={skuScrollRef} className="flex-1 overflow-y-auto p-4 pb-24 md:pb-4">
+            {!selectedMember ? (
+              <div className="flex flex-col items-center justify-center h-full gap-3 select-none">
+                <Users size={44} strokeWidth={1.5} className="text-gray-200" />
+                <p className="text-sm text-gray-400">เลือกสมาชิกก่อนเริ่มขาย</p>
+                <button onClick={() => setShowMemberModal(true)} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 transition-colors flex items-center gap-2"><Users size={16} /> เลือกสมาชิก</button>
+              </div>
+            ) : !kindFilter ? (
               <div className="flex flex-col items-center justify-center h-full gap-3 select-none"><ShoppingCart size={44} strokeWidth={1.5} className="text-gray-200" /><p className="text-sm text-gray-400">กรุณาเลือกหมวดบริการก่อน</p></div>
             ) : visibleSkus.length === 0 ? (
               <p className="text-center text-sm text-gray-400 py-16">ไม่พบรายการ</p>
             ) : (
+              <>
               <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                {visibleSkus.map(sku => {
+                {pagedSkus.map(sku => {
                   const inCart = cart.find(i => i.sku.id === sku.id)
                   return (
                     <button key={sku.id} onClick={() => handleSkuClick(sku)} className={`text-left rounded-xl border p-3 transition-all hover:shadow-md active:scale-95 ${inCart ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200 bg-white hover:border-indigo-200 hover:bg-gray-50'}`}>
@@ -885,32 +948,40 @@ export default function PosPage() {
                   )
                 })}
               </div>
+              {skuPageCount > 1 && (
+                <div className="mt-4 flex items-center justify-center gap-1.5 flex-wrap">
+                  <button onClick={() => setSkuPage(p => Math.max(1, p - 1))} disabled={skuPage === 1} className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">ก่อนหน้า</button>
+                  {pageNumbers(skuPage, skuPageCount).map((p, i) => p === '…' ? (
+                    <span key={`gap${i}`} className="px-1.5 text-xs text-gray-400">…</span>
+                  ) : (
+                    <button key={p} onClick={() => setSkuPage(p as number)} className={`min-w-[2rem] px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${skuPage === p ? 'border-indigo-500 bg-indigo-600 text-white' : 'border-gray-300 text-gray-600 hover:bg-gray-50'}`}>{p}</button>
+                  ))}
+                  <button onClick={() => setSkuPage(p => Math.min(skuPageCount, p + 1))} disabled={skuPage === skuPageCount} className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">ถัดไป</button>
+                </div>
+              )}
+              </>
             )}
           </div>
+          {/* Mobile: floating go-to-cart button (overlays grid bottom) */}
+          {cart.length > 0 && (
+            <div className="md:hidden absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-white via-white/95 to-transparent pointer-events-none">
+              <button onClick={() => setMobileStep('cart')} className="pointer-events-auto w-full rounded-xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-indigo-600/30 hover:bg-indigo-700 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                ถัดไป → ตะกร้า ({cart.length} รายการ · ฿{fmt(total)})
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Cart */}
-        <div className="w-80 xl:w-96 flex flex-col bg-white flex-shrink-0">
-          {/* Member */}
-          <div className="border-b p-4 flex-shrink-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400 mb-2">สมาชิก <span className="text-red-400">*</span></p>
-            {selectedMember ? (
-              <div className="flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5">
-                <div className="w-8 h-8 rounded-full overflow-hidden flex-shrink-0"><MemberAvatar gender={selectedMember.gender} /></div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-gray-900 leading-none truncate">{selectedMember.first_name} {selectedMember.last_name}{selectedMember.nickname && <span className="ml-1 text-xs font-normal text-gray-400">({selectedMember.nickname})</span>}</p>
-                  <p className="text-[10px] font-mono text-indigo-500 mt-0.5">{selectedMember.member_code}</p>
-                </div>
-                <button onClick={() => setShowMemberModal(true)} className="flex-shrink-0 text-gray-400 hover:text-indigo-600 p-1 rounded-lg hover:bg-indigo-100"><ArrowLeftRight size={14} /></button>
-              </div>
-            ) : (
-              <button onClick={() => setShowMemberModal(true)} className="w-full flex items-center gap-2 rounded-xl border-2 border-dashed border-red-200 bg-red-50 px-3 py-3 text-sm font-medium text-red-400 hover:border-red-300 hover:text-red-500 transition-colors">
-                <Users size={16} />เลือกสมาชิก
-              </button>
-            )}
+        <div className={`${mobileStep === 'browse' ? 'hidden md:flex' : 'flex'} w-full md:w-80 xl:w-96 flex-col bg-white flex-shrink-0`}>
+          {/* Mobile: back to browse step */}
+          <div className="md:hidden border-b px-4 py-2 flex-shrink-0">
+            <button onClick={() => setMobileStep('browse')} className="flex items-center gap-1.5 text-sm font-medium text-gray-500 hover:text-indigo-600">
+              <ChevronLeft size={16} /> เลือกเพิ่ม
+            </button>
           </div>
 
-          {/* Action buttons: Branch | เซลล์/Agency | Consult | Payment */}
+          {/* Action buttons: Branch | เซลล์/Agency | Consult */}
           <div className="border-b px-4 py-2.5 flex gap-2 flex-shrink-0">
             <button onClick={() => setShowBranchModal(true)} className="flex-1 flex flex-col items-center gap-0.5 rounded-xl border border-gray-200 py-2 hover:border-indigo-300 hover:bg-indigo-50 transition-colors">
               <Building2 size={16} className="text-gray-500" />
@@ -936,11 +1007,6 @@ export default function PosPage() {
               <Stethoscope size={16} className="text-gray-500" />
               <span className="text-[10px] text-gray-500">Consult</span>
               <span className="text-[9px] text-purple-600 font-medium">{consultEntries.length > 0 ? `${consultEntries.length} หมอ` : '—'}</span>
-            </button>
-            <button onClick={() => setShowPayModal(true)} className={`flex-1 flex flex-col items-center gap-0.5 rounded-xl border py-2 transition-colors ${paymentLines.length > 0 ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 hover:border-indigo-300 hover:bg-indigo-50'}`}>
-              <CreditCard size={16} className={paymentLines.length > 0 ? 'text-emerald-600' : 'text-gray-500'} />
-              <span className={`text-[10px] ${paymentLines.length > 0 ? 'text-emerald-700' : 'text-gray-500'}`}>Payment</span>
-              <span className={`text-[9px] font-medium ${paymentLines.length > 0 ? 'text-emerald-600' : 'text-gray-400'}`}>{paymentLines.length > 0 ? `฿${fmt(paid)}` : 'ยังไม่ได้เลือก'}</span>
             </button>
           </div>
 
@@ -986,15 +1052,24 @@ export default function PosPage() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-gray-500 flex-shrink-0">ส่วนลด</span>
                 <div className="flex items-center gap-1.5 flex-1 justify-end">
-                  <button onClick={toggleDiscountMode} className="text-[10px] border border-gray-300 rounded px-1.5 py-0.5 text-gray-500 hover:bg-gray-50">
-                    {discountMode === 'amount' ? '฿' : '%'}
-                  </button>
+                  <div className="flex items-center rounded-lg border border-gray-300 overflow-hidden" title="ลดได้ทั้งบาท / เปอร์เซ็นต์">
+                    <button onClick={() => { if (discountMode === 'pct') toggleDiscountMode() }} className={`w-7 py-1 text-xs font-bold transition-colors ${discountMode === 'amount' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-400 hover:bg-gray-50'}`}>฿</button>
+                    <button onClick={() => { if (discountMode === 'amount') toggleDiscountMode() }} className={`w-7 py-1 text-xs font-bold transition-colors border-l border-gray-300 ${discountMode === 'pct' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-400 hover:bg-gray-50'}`}>%</button>
+                  </div>
                   <div className="relative w-24">
                     <input type="number" min={0} value={discountInput} onChange={e => handleDiscountInput(e.target.value)} placeholder="0" className={`w-full rounded border border-gray-300 pl-2 pr-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-indigo-500 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield] ${inputCls}`} />
                   </div>
                 </div>
               </div>
               {discount > 0 && <p className="text-[11px] text-right font-semibold text-red-600">ส่วนลด −฿{fmt(discount)} ({discountPct.toFixed(1)}%)</p>}
+              {/* Payment bar — placed after discount so flow is: ลด → เลือกช่องทาง (Wave 16 Task 3) */}
+              <button onClick={() => setShowPayModal(true)} className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-colors ${paymentLines.length > 0 ? 'border-emerald-300 bg-emerald-50' : 'border-gray-200 hover:border-indigo-300 hover:bg-indigo-50'}`}>
+                <span className="flex items-center gap-2">
+                  <CreditCard size={16} className={paymentLines.length > 0 ? 'text-emerald-600' : 'text-gray-500'} />
+                  <span className={`text-sm font-semibold ${paymentLines.length > 0 ? 'text-emerald-700' : 'text-gray-600'}`}>ช่องทางชำระ</span>
+                </span>
+                <span className={`text-sm font-bold ${paymentLines.length > 0 ? 'text-emerald-600' : 'text-gray-400'}`}>{paymentLines.length > 0 ? `฿${fmt(paid)}` : 'ยังไม่ได้เลือก'}</span>
+              </button>
               <div className="flex justify-between font-bold text-gray-900 text-base pt-1.5 border-t border-gray-200">
                 <span>ยอดสุทธิ</span>
                 <span className="text-lg text-indigo-700">฿{fmt(total)}</span>
@@ -1005,7 +1080,7 @@ export default function PosPage() {
               <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={2} placeholder="บันทึกเพิ่มเติม..." className={`w-full rounded-lg border border-gray-300 px-3 py-1.5 text-sm resize-none focus:outline-none focus:ring-1 focus:ring-indigo-500 ${inputCls}`} />
             </div>
             {error && <p className="text-xs text-red-600 bg-red-50 rounded px-3 py-2">{error}</p>}
-            <button onClick={handleConfirm} disabled={saving || cart.length === 0} className="w-full rounded-xl bg-indigo-600 py-3.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors">
+            <button onClick={() => handleConfirm()} disabled={saving || cart.length === 0} className="w-full rounded-xl bg-indigo-600 py-3.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors">
               {saving ? 'กำลังบันทึก...' : `ส่งคำขาย · ฿${fmt(total)}`}
             </button>
           </div>

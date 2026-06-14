@@ -5,8 +5,8 @@ import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
-import ReportShell, { Th, Td } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, fmtDate, toISO, paymentLevels } from '../../_components/report-utils'
+import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
+import { currentMonthRange, fmt, fmtDate, toISO, paymentLevels, useTableSort } from '../../_components/report-utils'
 
 interface RawPayment {
   id: string
@@ -111,6 +111,7 @@ export default function DailyPaymentReportPage() {
   }
 
   const total = rows.reduce((s, r) => s + r.amount, 0)
+  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
 
   return (
     <ReportShell
@@ -130,17 +131,17 @@ export default function DailyPaymentReportPage() {
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-200">
-            <Th>วันที่คีย์</Th>
-            <Th>สาขาต้นทาง</Th>
-            <Th>เลขที่ธุรกรรม</Th>
-            <Th>Category</Th>
+            <SortableTh active={sortKey === 'created_at'} dir={sortDir} onClick={() => toggleSort('created_at')}>วันที่คีย์</SortableTh>
+            <SortableTh active={sortKey === 'branch'} dir={sortDir} onClick={() => toggleSort('branch')}>สาขาต้นทาง</SortableTh>
+            <SortableTh active={sortKey === 'transaction_no'} dir={sortDir} onClick={() => toggleSort('transaction_no')}>เลขที่ธุรกรรม</SortableTh>
+            <SortableTh active={sortKey === 'category'} dir={sortDir} onClick={() => toggleSort('category')}>Category</SortableTh>
             <Th>Group</Th>
             <Th>Type</Th>
-            <Th>จำนวนเงิน</Th>
+            <SortableTh active={sortKey === 'amount'} dir={sortDir} onClick={() => toggleSort('amount')}>จำนวนเงิน</SortableTh>
           </tr>
         </thead>
         <tbody>
-          {rows.map(r => (
+          {sorted.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.branch}</Td>

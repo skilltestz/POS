@@ -280,10 +280,10 @@ export default function SalesAgencyModal({
           </button>
         </div>
 
-        <div className="flex flex-1 overflow-hidden">
+        <div className="flex flex-col md:flex-row flex-1 overflow-y-auto md:overflow-hidden">
           {activeSaleTab === 'sale' ? (
             <>
-              <div className="w-1/2 border-r flex flex-col">
+              <div className="w-full md:w-1/2 md:border-r flex flex-col">
                 <div className="px-4 py-2 bg-indigo-50 border-b flex-shrink-0 flex items-center gap-2">
                   <span className="text-xs font-semibold text-indigo-700 uppercase tracking-wide">Selected</span>
                   {current.salespeople.length > 0 && (
@@ -292,7 +292,7 @@ export default function SalesAgencyModal({
                     </span>
                   )}
                 </div>
-                <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+                <div className="max-h-[30vh] md:max-h-none md:flex-1 overflow-y-auto divide-y divide-gray-100">
                   {current.salespeople.length === 0 ? (
                     <p className="text-center text-xs text-gray-400 py-8">ไม่ระบุเซลล์</p>
                   ) : current.salespeople.map(p => (
@@ -328,7 +328,7 @@ export default function SalesAgencyModal({
                   <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">รวมเกิน 100% (เซลล์+Agency = {combinedPct.toFixed(2)}%)</p>
                 )}
               </div>
-              <div className="w-1/2 flex flex-col">
+              <div className="w-full md:w-1/2 flex flex-col border-t md:border-t-0">
                 <div className="px-4 py-2 bg-gray-50 border-b flex-shrink-0">
                   <span className="text-xs font-semibold text-gray-600 uppercase tracking-wide">เซลล์ทั้งหมด</span>
                 </div>
@@ -339,7 +339,7 @@ export default function SalesAgencyModal({
                       className="w-full rounded-lg border border-gray-200 pl-8 pr-3 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none" />
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+                <div className="max-h-[30vh] md:max-h-none md:flex-1 overflow-y-auto divide-y divide-gray-100">
                   {availableUsers.length === 0 ? (
                     <p className="text-center text-xs text-gray-400 py-8">ไม่มีเซลล์ให้เลือก</p>
                   ) : availableUsers.map(u => (
@@ -356,7 +356,7 @@ export default function SalesAgencyModal({
             </>
           ) : (
             <>
-              <div className="w-1/2 border-r flex flex-col">
+              <div className="w-full md:w-1/2 md:border-r flex flex-col">
                 <div className="px-4 py-2 bg-amber-50 border-b flex-shrink-0 flex items-center gap-2">
                   <span className="text-xs font-semibold text-amber-700 uppercase tracking-wide">Selected</span>
                   {current.agencies.length > 0 && (
@@ -365,7 +365,7 @@ export default function SalesAgencyModal({
                     </span>
                   )}
                 </div>
-                <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+                <div className="max-h-[30vh] md:max-h-none md:flex-1 overflow-y-auto divide-y divide-gray-100">
                   {current.agencies.length === 0 ? (
                     <p className="text-center text-xs text-gray-400 py-8">ไม่ระบุ Agency</p>
                   ) : current.agencies.map(x => (
@@ -401,7 +401,7 @@ export default function SalesAgencyModal({
                   <p className="px-4 py-2 text-xs text-red-600 border-t bg-red-50 flex-shrink-0">รวมเกิน 100% (เซลล์+Agency = {combinedPct.toFixed(2)}%)</p>
                 )}
               </div>
-              <div className="w-1/2 flex flex-col">
+              <div className="w-full md:w-1/2 flex flex-col border-t md:border-t-0">
                 <div className="px-4 py-2 bg-gray-50 border-b flex-shrink-0">
                   <span className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Agency ทั้งหมด</span>
                 </div>
@@ -412,7 +412,7 @@ export default function SalesAgencyModal({
                       className="w-full rounded-lg border border-gray-200 pl-8 pr-3 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none" />
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
+                <div className="max-h-[30vh] md:max-h-none md:flex-1 overflow-y-auto divide-y divide-gray-100">
                   {agencies.length === 0 ? (
                     <p className="text-center text-xs text-gray-400 py-8">ยังไม่มี Agency</p>
                   ) : availableAgencies.length === 0 ? (
