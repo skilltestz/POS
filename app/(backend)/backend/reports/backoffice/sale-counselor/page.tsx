@@ -107,7 +107,8 @@ export default function SaleCounselorReportPage() {
           )
         )
       `)
-      .eq('status', 'confirmed')
+      // Wave 11: keep converted contracts — seller cash for the period sold must not disappear
+      .in('status', ['confirmed', 'converted'])
       .like('contract_no', 'CC%')
       .gte('created_at', toISO(dateFrom))
       .lte('created_at', toISO(dateTo, true))

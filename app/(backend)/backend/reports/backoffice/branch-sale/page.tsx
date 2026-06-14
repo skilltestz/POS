@@ -56,7 +56,8 @@ export default function BranchSaleReportPage() {
         transaction_payments(channel_type, is_complimentary, amount),
         transaction_branches(branch_id, branch_code, branch_name, share_pct)
       `)
-      .eq('status', 'confirmed')
+      // Wave 11: keep converted contracts — branch cash for the period sold must not disappear
+      .in('status', ['confirmed', 'converted'])
       .gte('created_at', toISO(dateFrom))
       .lte('created_at', toISO(dateTo, true))
       .order('created_at', { ascending: false })

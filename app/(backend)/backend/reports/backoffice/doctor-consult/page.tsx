@@ -95,8 +95,9 @@ export default function DoctorConsultPage() {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let q = (sb as any).from('transactions').select(`
-        id, created_at, transaction_no, contract_no, receipt_no,
+        id, created_at, transaction_no, contract_no, receipt_no, total,
         transaction_consult(staff_id, staff_name, share_pct),
+        transaction_payments(channel_type, sub_type, amount, is_complimentary),
         transaction_items(sku_id, service_id, sku_name, sku_kind,
           category_name, group_name, type_name, bundle_code, net_amount)
       `)
@@ -111,8 +112,9 @@ export default function DoctorConsultPage() {
 
       type TxRow = {
         id: string; created_at: string | null; transaction_no: string
-        contract_no: string | null; receipt_no: string | null
+        contract_no: string | null; receipt_no: string | null; total: number | null
         transaction_consult: { staff_id: string | null; staff_name: string; share_pct: number }[]
+        transaction_payments: { channel_type: string; sub_type: string | null; amount: number | null; is_complimentary: boolean | null }[]
         transaction_items: {
           sku_id: string | null; service_id: string | null; sku_name: string | null; sku_kind: string | null
           category_name: string | null; group_name: string | null; type_name: string | null
@@ -148,16 +150,27 @@ export default function DoctorConsultPage() {
         const items = tx.transaction_items ?? []
         if (!docs.length || !items.length) continue
 
+        // Wave 11: exclude the Wallet-Convert portion from the consult base.
+        // Convert money already counted consult on the original contract — don't pay it twice.
+        const convertWalletPaid = (tx.transaction_payments ?? [])
+          .filter(p => p.channel_type === 'wallet' && (p.sub_type ?? '') === 'convert' && !p.is_complimentary)
+          .reduce((s, p) => s + (p.amount ?? 0), 0)
+        const txTotal = Number(tx.total ?? 0)
+        const convertFraction = txTotal > 0 ? Math.min(1, convertWalletPaid / txTotal) : 0
+
         for (const doc of docs) {
           const groupId = doc.staff_id ? (staffGroupMap.get(doc.staff_id) ?? null) : null
           const groupName = groupId ? (groupNameMap.get(groupId) ?? '—') : '—'
           const shareFraction = Number(doc.share_pct) / 100  // e.g. 50% → 0.5
 
           for (const item of items) {
-            const itemNet = Number(item.net_amount ?? 0)
-            if (itemNet === 0) continue
+            const rawItemNet = Number(item.net_amount ?? 0)
+            if (rawItemNet === 0) continue
 
-            // net_amount shown = doctor's share of this item
+            // Strip the proportional Wallet-Convert portion from this item's net
+            const itemNet = rawItemNet * (1 - convertFraction)
+
+            // net_amount shown = doctor's share of this item (after convert exclusion)
             const netAmount = r2(itemNet * shareFraction)
             const catId = item.sku_id ? (skuCatMap.get(item.sku_id) ?? null) : null
             const { compute, label } = getConsultRate(groupId, catId, rates, groups)

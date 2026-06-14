@@ -112,8 +112,8 @@ export default function PosPage() {
   const [txSellerId, setTxSellerId] = useState<string | null>(null)
   const [txSellerName, setTxSellerName] = useState('')
 
-  // Wallet balance — refetched whenever selected member changes
-  const [walletBalance, setWalletBalance] = useState<number | null>(null)
+  // Wallet balance — split into deposit / convert pools (Wave 11), refetched when member changes
+  const [walletBalances, setWalletBalances] = useState<{ deposit: number; convert: number } | null>(null)
 
   // Save
   const [saving, setSaving] = useState(false)
@@ -249,11 +249,11 @@ export default function PosPage() {
   // Fetch live wallet balance via API (service role bypasses RLS)
   // showPayModal in deps ensures we get fresh balance after an approval
   useEffect(() => {
-    if (!selectedMember) { setWalletBalance(null); return }
+    if (!selectedMember) { setWalletBalances(null); return }
     fetch(`/api/wallet/balance?member_id=${selectedMember.id}`)
       .then(r => r.json())
-      .then(d => setWalletBalance(d.balance ?? 0))
-      .catch(() => setWalletBalance(0))
+      .then(d => setWalletBalances({ deposit: d.deposit ?? 0, convert: d.convert ?? 0 }))
+      .catch(() => setWalletBalances({ deposit: 0, convert: 0 }))
   }, [selectedMember, showPayModal])
 
   // SKU browser filters
@@ -468,9 +468,17 @@ export default function PosPage() {
     if (!selectedBranch) { setError('ยังไม่ได้เลือกสาขา'); return }
     if (paymentLines.length === 0) { setError('กรุณาเลือกช่องทางชำระ'); return }
     if (Math.abs(paid - total) > 0.01) { setError(`ยอดชำระไม่ครบ (จ่ายแล้ว ฿${fmt(paid)} / ยอดสุทธิ ฿${fmt(total)})`); return }
-    const totalWalletPay = paymentLines.filter(l => l.channelType === 'wallet').reduce((s, l) => s + l.amount, 0)
-    if (totalWalletPay > 0 && walletBalance !== null && totalWalletPay > walletBalance + 0.01) {
-      setError(`ยอดเงินมัดจำไม่เพียงพอ (มี ฿${fmt(walletBalance)} / จ่าย ฿${fmt(totalWalletPay)})`); return
+    const walletPayByKind = (kind: 'deposit' | 'convert') =>
+      paymentLines.filter(l => l.channelType === 'wallet' && (l.subType ?? 'deposit') === kind).reduce((s, l) => s + l.amount, 0)
+    const depositPay = walletPayByKind('deposit')
+    const convertPay = walletPayByKind('convert')
+    if (walletBalances !== null) {
+      if (depositPay > walletBalances.deposit + 0.01) {
+        setError(`วงเงินมัดจำ (Deposit) ไม่เพียงพอ (มี ฿${fmt(walletBalances.deposit)} / จ่าย ฿${fmt(depositPay)})`); return
+      }
+      if (convertPay > walletBalances.convert + 0.01) {
+        setError(`วงเงิน Convert ไม่เพียงพอ (มี ฿${fmt(walletBalances.convert)} / จ่าย ฿${fmt(convertPay)})`); return
+      }
     }
     setError(''); setSaving(true)
     try {
@@ -783,7 +791,7 @@ export default function PosPage() {
       {showMemberModal && <MemberPickerModal selected={selectedMember} onSelect={setSelectedMember} onClose={() => setShowMemberModal(false)} />}
       {showBranchModal && <BranchModal splits={branchSplits} allBranches={allBranches} total={total} onChange={setBranchSplits} onClose={() => setShowBranchModal(false)} />}
       {showConsultModal && <ConsultModal consults={consultEntries} allDoctors={allStaff.filter(s => s.role === 'doctor')} consultItems={consultItems} doctorGroupRates={doctorGroupRates} doctorGroupDefaults={doctorGroupDefaults} onChange={setConsultEntries} onClose={() => setShowConsultModal(false)} />}
-      {showPayModal && <PaymentModal total={total} lines={paymentLines} channels={paymentChannels} complimentaryTypes={complimentaryTypes} walletBalance={walletBalance} onChange={setPaymentLines} onClose={() => setShowPayModal(false)} />}
+      {showPayModal && <PaymentModal total={total} lines={paymentLines} channels={paymentChannels} complimentaryTypes={complimentaryTypes} walletBalances={walletBalances} onChange={setPaymentLines} onClose={() => setShowPayModal(false)} />}
       {showSalesAgencyModal && (
         <SalesAgencyModal
           cart={cart}

@@ -120,7 +120,7 @@ export async function POST(request: NextRequest) {
   // Determine receipt prefix from payments
   const { data: payments } = await supabase
     .from('transaction_payments')
-    .select('is_complimentary, channel_type, amount')
+    .select('is_complimentary, channel_type, sub_type, amount')
     .eq('transaction_id', transaction_id)
 
   // Receipt prefix: RE when paid with any real money channel (cash/transfer/credit),
@@ -128,14 +128,26 @@ export async function POST(request: NextRequest) {
   const hasCashLike = (payments ?? []).some(p => !p.is_complimentary && ['cash', 'transfer', 'credit'].includes(p.channel_type))
   const receiptPrefix = hasCashLike ? 'RE' : 'PI'
 
-  // Guard: re-verify wallet balance before confirming
-  const totalWalletPay = (payments ?? []).filter(p => p.channel_type === 'wallet').reduce((s, p) => s + (p.amount ?? 0), 0)
+  // Wave 11: wallet split into deposit / convert pools — deduct each pool separately
+  const walletPayByKind = (kind: 'deposit' | 'convert') =>
+    (payments ?? [])
+      .filter(p => p.channel_type === 'wallet' && (p.sub_type ?? 'deposit') === kind)
+      .reduce((s, p) => s + (p.amount ?? 0), 0)
+  const depositWalletPay = walletPayByKind('deposit')
+  const convertWalletPay = walletPayByKind('convert')
+  const totalWalletPay = depositWalletPay + convertWalletPay
+
+  // Guard: re-verify each wallet pool balance before confirming
   if (totalWalletPay > 0) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: wallet } = await (admin as any).from('deposit_wallets').select('balance').eq('member_id', txData.member_id).single()
-    const balance: number = wallet?.balance ?? 0
-    if (totalWalletPay > balance + 0.01) {
-      return NextResponse.json({ error: `ยอดเงินมัดจำไม่เพียงพอ (มี ฿${balance} / จ่าย ฿${totalWalletPay})` }, { status: 400 })
+    const { data: wallet } = await (admin as any).from('deposit_wallets').select('balance, convert_balance').eq('member_id', txData.member_id).single()
+    const depositBalance: number = wallet?.balance ?? 0
+    const convertBalance: number = wallet?.convert_balance ?? 0
+    if (depositWalletPay > depositBalance + 0.01) {
+      return NextResponse.json({ error: `วงเงินมัดจำ (Deposit) ไม่เพียงพอ (มี ฿${depositBalance} / จ่าย ฿${depositWalletPay})` }, { status: 400 })
+    }
+    if (convertWalletPay > convertBalance + 0.01) {
+      return NextResponse.json({ error: `วงเงิน Convert ไม่เพียงพอ (มี ฿${convertBalance} / จ่าย ฿${convertWalletPay})` }, { status: 400 })
     }
   }
 
@@ -214,6 +226,7 @@ export async function POST(request: NextRequest) {
         p_member_id: txData.member_id,
         p_transaction_id: transaction_id,
         p_amount: topUpAmount,
+        p_kind: 'deposit',
       })
       if (topupErr) {
         console.error(`[approvals/confirm] rpc_wallet_topup failed tx=${transaction_id}:`, topupErr.message)
@@ -225,20 +238,28 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // FIFO wallet deduction via RPC: FOR UPDATE lock on deposit_wallets row + idempotency guard
+  // FIFO wallet deduction via RPC: FOR UPDATE lock + idempotency guard, per pool (Wave 11)
   if (totalWalletPay > 0 && txData.member_id) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error: deductErr } = await (admin as any).rpc('rpc_wallet_deduct', {
-      p_member_id: txData.member_id,
-      p_transaction_id: transaction_id,
-      p_amount: totalWalletPay,
-    })
-    if (deductErr) {
-      console.error(`[approvals/confirm] rpc_wallet_deduct failed tx=${transaction_id}:`, deductErr.message)
-      return NextResponse.json({
-        error: `รายการถูกอนุมัติแล้ว แต่หักเงินมัดจำไม่สำเร็จ: ${deductErr.message} — แจ้งผู้ดูแลระบบ`,
-        partial: true, invoice_no: invoiceNo, receipt_no: receiptNo,
-      }, { status: 500 })
+    const deductPools: Array<{ kind: 'deposit' | 'convert'; amount: number; label: string }> = [
+      { kind: 'deposit', amount: depositWalletPay, label: 'เงินมัดจำ (Deposit)' },
+      { kind: 'convert', amount: convertWalletPay, label: 'วงเงิน Convert' },
+    ]
+    for (const pool of deductPools) {
+      if (pool.amount <= 0) continue
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error: deductErr } = await (admin as any).rpc('rpc_wallet_deduct', {
+        p_member_id: txData.member_id,
+        p_transaction_id: transaction_id,
+        p_amount: pool.amount,
+        p_kind: pool.kind,
+      })
+      if (deductErr) {
+        console.error(`[approvals/confirm] rpc_wallet_deduct (${pool.kind}) failed tx=${transaction_id}:`, deductErr.message)
+        return NextResponse.json({
+          error: `รายการถูกอนุมัติแล้ว แต่หัก${pool.label}ไม่สำเร็จ: ${deductErr.message} — แจ้งผู้ดูแลระบบ`,
+          partial: true, invoice_no: invoiceNo, receipt_no: receiptNo,
+        }, { status: 500 })
+      }
     }
   }
 

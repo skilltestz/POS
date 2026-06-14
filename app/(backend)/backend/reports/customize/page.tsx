@@ -95,7 +95,8 @@ function getDisplayRows(rs: V4Row[], cols: string[]): V4Row[] {
 
 // ─── Summary (Group By) ───────────────────────────────────────────────────────
 type ReportMode = 'detail' | 'summary'
-const DIMENSION_KEYS = ['created_at', 'role', 'staff_name', 'payment_channel', 'category_name', 'group_name', 'type_name']
+type PaymentView = 'joined' | 'split'
+const DIMENSION_KEYS = ['created_at', 'role', 'staff_name', 'payment_channel', 'payment_sub_type', 'category_name', 'group_name', 'type_name']
 const MAX_DIMENSIONS = 3
 
 function dimValue(row: V4Row, key: string): string {
@@ -111,6 +112,7 @@ interface SavedConfig {
   roleFilter: string
   mode?: ReportMode
   groupBy?: string[]
+  paymentView?: PaymentView
 }
 const STORAGE_KEY = 'v4_report_configs'
 function loadConfigs(): SavedConfig[] {
@@ -140,6 +142,86 @@ interface RawTx {
   transaction_items: RawItem[]
 }
 
+// ─── Row building ─────────────────────────────────────────────────────────────
+// Splits a money total across payment ratios; rounds to 2dp and pushes the
+// rounding remainder onto the last allocation so the parts always sum to total.
+function allocate(total: number, ratios: number[]): number[] {
+  if (ratios.length === 1) return [total]
+  const out: number[] = []
+  let used = 0
+  for (let i = 0; i < ratios.length; i++) {
+    if (i === ratios.length - 1) {
+      out.push(Math.round((total - used) * 100) / 100)
+    } else {
+      const v = Math.round(total * ratios[i] * 100) / 100
+      out.push(v)
+      used += v
+    }
+  }
+  return out
+}
+
+function buildRows(txs: RawTx[], roleFilter: string, paymentView: PaymentView): V4Row[] {
+  const out: V4Row[] = []
+  for (const tx of txs) {
+    const ratio = cashRatio(tx.transaction_payments ?? [])
+    const pays = (tx.transaction_payments ?? []).filter(p => !p.is_complimentary)
+    const totalPaid = pays.reduce((s, p) => s + Number(p.amount), 0)
+    const joinedChannels = [...new Set(pays.map(p => p.channel_type))].join(', ')
+    const joinedSubTypes = [...new Set(pays.filter(p => p.sub_type).map(p => p.sub_type!))].join(', ') || '—'
+    const split = paymentView === 'split' && pays.length > 0 && totalPaid > 0
+    const ratios = split ? pays.map(p => Number(p.amount) / totalPaid) : [1]
+    for (const item of tx.transaction_items ?? []) {
+      const itemPerf = itemPerformanceValue(item.net_amount, ratio)
+      for (const s of item.transaction_item_staff ?? []) {
+        if (roleFilter !== 'all' && s.role !== roleFilter) continue
+        const agencyName = s.agencies
+          ? (s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' '))
+          : null
+        const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
+        const subtotals = allocate(item.subtotal, ratios)
+        const discounts = allocate(item.item_discount ?? 0, ratios)
+        const nets = allocate(item.net_amount, ratios)
+        const cashes = allocate(item.payment_cash ?? 0, ratios)
+        const deposits = allocate(item.payment_deposit ?? 0, ratios)
+        const perfs = allocate(value, ratios)
+        for (let pi = 0; pi < ratios.length; pi++) {
+          const pay = split ? pays[pi] : null
+          out.push({
+            key: `${item.id}-${s.role}-${s.staff_name}${split ? `-${pi}` : ''}`,
+            // payment suffix keeps per-channel rows distinct through item-level dedupe
+            item_id: split ? `${item.id}#${pi}` : item.id,
+            created_at: tx.created_at,
+            transaction_no: tx.contract_no ?? tx.transaction_no,
+            receipt_no: tx.receipt_no,
+            member_code: tx.members?.member_code ?? null,
+            category_name: item.category_name ?? null,
+            group_name: item.group_name ?? null,
+            type_name: item.type_name ?? null,
+            bundle_code: item.bundle_code ?? null,
+            sku_id: item.sku_id ?? null,
+            service_id: item.service_id ?? null,
+            service_name: item.display_name ?? item.sku_name ?? null,
+            discount: discounts[pi],
+            subtotal: subtotals[pi],
+            net_amount: nets[pi],
+            payment_cash: cashes[pi],
+            payment_deposit: deposits[pi],
+            payment_channel: pay ? pay.channel_type : joinedChannels,
+            payment_sub_type: pay ? (pay.sub_type ?? '—') : joinedSubTypes,
+            role: s.role,
+            staff_name: agencyName ?? s.staff_name,
+            share_pct: Number(s.share_pct),
+            cash_ratio: ratio,
+            perf_value: perfs[pi],
+          })
+        }
+      }
+    }
+  }
+  return out
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 export default function V4ReportBuilderPage() {
   const { selectedBranchId } = useBranch()
@@ -150,7 +232,8 @@ export default function V4ReportBuilderPage() {
   const [dateTo, setDateTo] = useState(defTo)
   const [roleFilter, setRoleFilter] = useState('all')
   const [columns, setColumns] = useState<string[]>(['created_at', 'transaction_no', 'staff_name', 'role', 'service_name', 'perf_value'])
-  const [rows, setRows] = useState<V4Row[]>([])
+  const [rawTxs, setRawTxs] = useState<RawTx[]>([])
+  const [appliedRoleFilter, setAppliedRoleFilter] = useState('all')
   const [searching, setSearching] = useState(false)
   const [searched, setSearched] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -159,6 +242,12 @@ export default function V4ReportBuilderPage() {
   const [showSave, setShowSave] = useState(false)
   const [mode, setMode] = useState<ReportMode>('detail')
   const [groupBy, setGroupBy] = useState<string[]>([])
+  const [paymentView, setPaymentView] = useState<PaymentView>('joined')
+
+  const rows = useMemo<V4Row[]>(
+    () => buildRows(rawTxs, appliedRoleFilter, paymentView),
+    [rawTxs, appliedRoleFilter, paymentView]
+  )
 
   const dragKey = useRef<string | null>(null)
   const dragOverKey = useRef<string | null>(null)
@@ -209,54 +298,8 @@ export default function V4ReportBuilderPage() {
     const { data, error } = await q
     if (error) { handleDbError(error, 'V4 Report'); setSearching(false); return }
 
-    const out: V4Row[] = []
-    for (const tx of (data ?? []) as unknown as RawTx[]) {
-      const ratio = cashRatio(tx.transaction_payments ?? [])
-      const channels = [...new Set(
-        (tx.transaction_payments ?? []).filter(p => !p.is_complimentary).map(p => p.channel_type)
-      )].join(', ')
-      const subTypes = [...new Set(
-        (tx.transaction_payments ?? []).filter(p => !p.is_complimentary && p.sub_type).map(p => p.sub_type!)
-      )].join(', ') || '—'
-      for (const item of tx.transaction_items ?? []) {
-        const itemPerf = itemPerformanceValue(item.net_amount, ratio)
-        for (const s of item.transaction_item_staff ?? []) {
-          if (roleFilter !== 'all' && s.role !== roleFilter) continue
-          const agencyName = s.agencies
-            ? (s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' '))
-            : null
-          const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
-          out.push({
-            key: `${item.id}-${s.role}-${s.staff_name}`,
-            item_id: item.id,
-            created_at: tx.created_at,
-            transaction_no: tx.contract_no ?? tx.transaction_no,
-            receipt_no: tx.receipt_no,
-            member_code: tx.members?.member_code ?? null,
-            category_name: item.category_name ?? null,
-            group_name: item.group_name ?? null,
-            type_name: item.type_name ?? null,
-            bundle_code: item.bundle_code ?? null,
-            sku_id: item.sku_id ?? null,
-            service_id: item.service_id ?? null,
-            service_name: item.display_name ?? item.sku_name ?? null,
-            discount: item.item_discount ?? 0,
-            subtotal: item.subtotal,
-            net_amount: item.net_amount,
-            payment_cash: item.payment_cash ?? 0,
-            payment_deposit: item.payment_deposit ?? 0,
-            payment_channel: channels,
-            payment_sub_type: subTypes,
-            role: s.role,
-            staff_name: agencyName ?? s.staff_name,
-            share_pct: Number(s.share_pct),
-            cash_ratio: ratio,
-            perf_value: value,
-          })
-        }
-      }
-    }
-    setRows(out)
+    setRawTxs((data ?? []) as unknown as RawTx[])
+    setAppliedRoleFilter(roleFilter)
     setSearched(true)
     setSearching(false)
   }
@@ -297,7 +340,7 @@ export default function V4ReportBuilderPage() {
   const handleSave = () => {
     if (!saveName.trim()) return
     const updated: SavedConfig[] = [
-      { name: saveName.trim(), columns, roleFilter, mode, groupBy },
+      { name: saveName.trim(), columns, roleFilter, mode, groupBy, paymentView },
       ...configs.filter(c => c.name !== saveName.trim()),
     ]
     setConfigs(updated); persistConfigs(updated)
@@ -309,6 +352,7 @@ export default function V4ReportBuilderPage() {
     setRoleFilter(cfg.roleFilter)
     setMode(cfg.mode ?? 'detail')
     setGroupBy(cfg.groupBy ?? [])
+    setPaymentView(cfg.paymentView ?? 'joined')
   }
   const handleDeleteConfig = (name: string) => {
     const updated = configs.filter(c => c.name !== name)
@@ -431,6 +475,22 @@ export default function V4ReportBuilderPage() {
                   </button>
                 ))}
               </div>
+            </div>
+            <div>
+              <label className="text-[10px] font-semibold text-gray-500 block mb-1">ช่องทางชำระ</label>
+              <div className="grid grid-cols-2 gap-1 bg-gray-100 rounded-lg p-1">
+                {([['joined', 'รวมช่องทาง'], ['split', 'แยกรายช่องทาง']] as const).map(([v, label]) => (
+                  <button key={v} onClick={() => setPaymentView(v)}
+                    className={`text-xs font-semibold rounded-md py-1.5 transition-colors ${
+                      paymentView === v ? 'bg-white text-indigo-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                    }`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {paymentView === 'split' && (
+                <p className="text-[10px] text-gray-400 mt-1">บิลจ่ายหลายช่องทางจะถูกแยกเป็นหลายแถว ยอดเงินแบ่งตามสัดส่วนที่จ่ายจริง</p>
+              )}
             </div>
             {mode === 'summary' && (
               <div>

@@ -25,6 +25,9 @@ export const BACKEND_FEATURES = {
   POS_SETTINGS: 'backend_pos_settings',
   USERS: 'backend_users',
   SALES_STAFF: 'backend_sales_staff',
+  CUSTOMER_MANAGEMENT: 'backend_customer_management',
+  CUSTOMER_VOID: 'backend_customer_void',
+  CUSTOMER_CONVERT: 'backend_customer_convert',
   DASHBOARD: 'backend_dashboard',
   DASHBOARD_HN: 'backend_dashboard_hn',
   DASHBOARD_OPD: 'backend_dashboard_opd',
@@ -81,6 +84,9 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
   backend_pos_settings: 'ตั้งค่า POS',
   backend_users: 'จัดการ Users & สิทธิ์',
   backend_sales_staff: 'จัดการข้อมูล Sales',
+  backend_customer_management: 'Customer Management',
+  backend_customer_void: 'Void รายการ',
+  backend_customer_convert: 'Convert รายการ',
   backend_import: 'Import',
   backend_import_hn: 'Import HN',
   backend_import_service: 'Import Service Type',
@@ -103,7 +109,7 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
 // sub-features rendered indented under their parent (supports 3 levels deep)
 export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
   backend_approvals: ['backend_approvals_cc', 'backend_approvals_cp', 'backend_approvals_edit_date'],
-  backend_dashboard: ['backend_dashboard_revenue_branch', 'backend_dashboard_revenue_seller'],
+  backend_dashboard: [],
   backend_reports: ['backend_report_backoffice', 'backend_report_customize', 'backend_report_special'],
   backend_report_backoffice: [
     'backend_report_backoffice_branch_sale',
@@ -116,14 +122,13 @@ export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
   ],
   backend_report_special: ['backend_report_special_customers'],
   backend_import: ['backend_import_hn', 'backend_import_service', 'backend_import_product', 'backend_import_amount'],
+  backend_customer_management: ['backend_customer_void', 'backend_customer_convert'],
   frontend_customers: ['frontend_customers_edit', 'frontend_customers_storage'],
   frontend_opd: [],
 }
 
 // reverse map: child → parent (for cascade UP when checking a child)
 export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
-  backend_dashboard_revenue_branch: 'backend_dashboard',
-  backend_dashboard_revenue_seller: 'backend_dashboard',
   backend_approvals_cc: 'backend_approvals',
   backend_approvals_cp: 'backend_approvals',
   backend_approvals_edit_date: 'backend_approvals',
@@ -144,6 +149,8 @@ export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
   backend_import_service: 'backend_import',
   backend_import_product: 'backend_import',
   backend_import_amount: 'backend_import',
+  backend_customer_void: 'backend_customer_management',
+  backend_customer_convert: 'backend_customer_management',
 }
 
 export const FEATURE_GROUPS: {
@@ -154,7 +161,7 @@ export const FEATURE_GROUPS: {
   {
     label: 'เมนู Backend',
     // top-level only — children rendered recursively via FEATURE_CHILDREN
-    features: ['backend_dashboard', 'backend_reports', 'backend_branches', 'backend_approvals', 'backend_users', 'backend_sales_staff'],
+    features: ['backend_reports', 'backend_branches', 'backend_approvals', 'backend_customer_management', 'backend_users', 'backend_sales_staff'],
     section: 'backend',
   },
   {

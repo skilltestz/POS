@@ -48,6 +48,62 @@ function fmtDate(s: string | null) {
   return new Date(s).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
+const inputCls = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-indigo-500'
+
+function FormFields({ vals, setVal }: { vals: EditForm; setVal: (k: keyof EditForm, v: string | boolean) => void }) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-1.5">ชื่อสาขา <span className="text-red-500">*</span></label>
+        <input value={vals.name} onChange={e => setVal('name', e.target.value)} className={inputCls} />
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-1.5">ที่อยู่</label>
+        <input value={vals.address} onChange={e => setVal('address', e.target.value)} placeholder="บ้านเลขที่ / อาคาร / ชั้น" className={inputCls} />
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-1.5">ถนน</label>
+        <input value={vals.road} onChange={e => setVal('road', e.target.value)} className={inputCls} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-gray-600 mb-1.5">ตำบล / แขวง</label>
+          <input value={vals.sub_district} onChange={e => setVal('sub_district', e.target.value)} className={inputCls} />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-gray-600 mb-1.5">อำเภอ / เขต</label>
+          <input value={vals.district} onChange={e => setVal('district', e.target.value)} className={inputCls} />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-gray-600 mb-1.5">จังหวัด</label>
+          <input value={vals.province} onChange={e => setVal('province', e.target.value)} className={inputCls} />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-gray-600 mb-1.5">รหัสไปรษณีย์</label>
+          <input maxLength={5} value={vals.postal_code} onChange={e => setVal('postal_code', e.target.value.replace(/\D/g, ''))} placeholder="10110" className={inputCls} />
+        </div>
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-1.5">Tax ID <span className="text-gray-400 font-normal">(กรณีเจ้าของต่างกัน)</span></label>
+        <input value={vals.tax_id} onChange={e => setVal('tax_id', e.target.value)} placeholder="เลขประจำตัวผู้เสียภาษี" className={inputCls} />
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-2">สถานะ</label>
+        <div className="flex gap-6">
+          {([{ value: true, label: 'ใช้งาน' }, { value: false, label: 'ไม่ใช้งาน' }] as const).map(opt => (
+            <label key={String(opt.value)} className="flex items-center gap-2 cursor-pointer">
+              <input type="radio" name="is_active_field" checked={vals.is_active === opt.value} onChange={() => setVal('is_active', opt.value)} className="accent-indigo-600" />
+              <span className="text-sm text-gray-700">{opt.label}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function BranchesPage() {
   const [branches, setBranches] = useState<Branch[]>([])
   const [search, setSearch] = useState('')
@@ -117,7 +173,12 @@ export default function BranchesPage() {
       is_active: createForm.is_active,
       created_by_username: username,
     })
-    if (err) { setError(err.message); setSaving(false); return }
+    if (err) {
+      const msg = err.code === '23505' && err.message.includes('branches_code_key')
+        ? 'ตัวย่อสาขาซ้ำ กรุณาใช้ตัวย่ออื่น'
+        : err.message
+      setError(msg); setSaving(false); return
+    }
     setSaving(false); closeCreate(); load()
   }
 
@@ -149,60 +210,6 @@ export default function BranchesPage() {
     if (err) { setError(err.message); setSaving(false); return }
     setSaving(false); closeEdit(); load()
   }
-
-  const inputCls = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-indigo-500'
-
-  const FormFields = ({ vals, setVal }: { vals: EditForm; setVal: (k: keyof EditForm, v: string | boolean) => void }) => (
-    <div className="space-y-4">
-      <div>
-        <label className="block text-xs font-semibold text-gray-600 mb-1.5">ชื่อสาขา <span className="text-red-500">*</span></label>
-        <input value={vals.name} onChange={e => setVal('name', e.target.value)} className={inputCls} />
-      </div>
-      <div>
-        <label className="block text-xs font-semibold text-gray-600 mb-1.5">ที่อยู่</label>
-        <input value={vals.address} onChange={e => setVal('address', e.target.value)} placeholder="บ้านเลขที่ / อาคาร / ชั้น" className={inputCls} />
-      </div>
-      <div>
-        <label className="block text-xs font-semibold text-gray-600 mb-1.5">ถนน</label>
-        <input value={vals.road} onChange={e => setVal('road', e.target.value)} className={inputCls} />
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1.5">ตำบล / แขวง</label>
-          <input value={vals.sub_district} onChange={e => setVal('sub_district', e.target.value)} className={inputCls} />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1.5">อำเภอ / เขต</label>
-          <input value={vals.district} onChange={e => setVal('district', e.target.value)} className={inputCls} />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1.5">จังหวัด</label>
-          <input value={vals.province} onChange={e => setVal('province', e.target.value)} className={inputCls} />
-        </div>
-        <div>
-          <label className="block text-xs font-semibold text-gray-600 mb-1.5">รหัสไปรษณีย์</label>
-          <input maxLength={5} value={vals.postal_code} onChange={e => setVal('postal_code', e.target.value.replace(/\D/g, ''))} placeholder="10110" className={inputCls} />
-        </div>
-      </div>
-      <div>
-        <label className="block text-xs font-semibold text-gray-600 mb-1.5">Tax ID <span className="text-gray-400 font-normal">(กรณีเจ้าของต่างกัน)</span></label>
-        <input value={vals.tax_id} onChange={e => setVal('tax_id', e.target.value)} placeholder="เลขประจำตัวผู้เสียภาษี" className={inputCls} />
-      </div>
-      <div>
-        <label className="block text-xs font-semibold text-gray-600 mb-2">สถานะ</label>
-        <div className="flex gap-6">
-          {([{ value: true, label: 'ใช้งาน' }, { value: false, label: 'ไม่ใช้งาน' }] as const).map(opt => (
-            <label key={String(opt.value)} className="flex items-center gap-2 cursor-pointer">
-              <input type="radio" name="is_active_field" checked={vals.is_active === opt.value} onChange={() => setVal('is_active', opt.value)} className="accent-indigo-600" />
-              <span className="text-sm text-gray-700">{opt.label}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
@@ -287,15 +294,9 @@ export default function BranchesPage() {
             </div>
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
               {error && <div className="rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-600">{error}</div>}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1.5">ตัวย่อสาขา <span className="text-red-500">*</span> <span className="text-gray-400 font-normal">(3 ตัว)</span></label>
-                  <input maxLength={3} value={createForm.code} onChange={e => setC('code', e.target.value.toUpperCase())} placeholder="เช่น BKK" className={inputCls + ' font-mono uppercase tracking-widest'} />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1.5">ชื่อสาขา <span className="text-red-500">*</span></label>
-                  <input value={createForm.name} onChange={e => setC('name', e.target.value)} placeholder="เช่น สาขาสุขุมวิท" className={inputCls} />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1.5">ตัวย่อสาขา <span className="text-red-500">*</span> <span className="text-gray-400 font-normal">(3 ตัว)</span></label>
+                <input maxLength={3} value={createForm.code} onChange={e => setC('code', e.target.value.toUpperCase())} placeholder="เช่น BKK" className={inputCls + ' font-mono uppercase tracking-widest'} />
               </div>
               <FormFields vals={createForm as unknown as EditForm} setVal={(k, v) => setC(k as keyof CreateForm, v)} />
             </div>

@@ -92,7 +92,8 @@ export default function AgentReportPage() {
           )
         )
       `)
-      .eq('status', 'confirmed')
+      // Wave 11: keep converted contracts — agent cash for the period sold must not disappear
+      .in('status', ['confirmed', 'converted'])
       .gte('created_at', toISO(dateFrom))
       .lte('created_at', toISO(dateTo, true))
       .order('created_at', { ascending: false })

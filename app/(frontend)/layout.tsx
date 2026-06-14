@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase-browser'
 import { useRouter, usePathname } from 'next/navigation'
 import { Menu, X, Users, ShoppingCart, FileText, LogOut, LayoutGrid, UserCircle, ClipboardPlus } from 'lucide-react'
 import { BranchProvider } from '@/lib/branch-context'
-import { loadUserPermissions, can, FRONTEND_FEATURES, type AnyFeature } from '@/lib/permissions'
+import { loadUserPermissions, can, canAccessBackend, FRONTEND_FEATURES, type AnyFeature } from '@/lib/permissions'
 
 const PROTECTED_PATHS: [string, AnyFeature][] = [
   ['/frontend/members', FRONTEND_FEATURES.CREATE_MEMBER],
@@ -165,12 +165,14 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="absolute bottom-0 w-full border-t p-4 space-y-2">
+          {canAccessBackend(perms) && (
           <button
             onClick={() => router.push('/select-portal')}
             className="w-full rounded-lg bg-gray-50 px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 transition-colors"
           >
             เปลี่ยนระบบ
           </button>
+          )}
           <button
             onClick={handleLogout}
             className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600 hover:bg-red-100 transition-colors"

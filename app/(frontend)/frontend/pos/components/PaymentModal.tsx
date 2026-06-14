@@ -9,10 +9,13 @@ interface Props {
   lines: PaymentLine[]
   channels: PaymentChannel[]
   complimentaryTypes: ComplimentaryType[]
-  walletBalance: number | null
+  walletBalances: { deposit: number; convert: number } | null
   onChange: (lines: PaymentLine[]) => void
   onClose: () => void
 }
+
+type WalletKind = 'deposit' | 'convert'
+const WALLET_KIND_LABELS: Record<WalletKind, string> = { deposit: 'วงเงินมัดจำ (Deposit)', convert: 'วงเงิน Convert' }
 
 type Tab = 'multi' | 'complimentary'
 type ChannelType = 'cash' | 'credit' | 'transfer' | 'wallet'
@@ -25,7 +28,7 @@ function fmt(n: number) {
   return n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-export default function PaymentModal({ total, lines, channels, complimentaryTypes, walletBalance, onChange, onClose }: Props) {
+export default function PaymentModal({ total, lines, channels, complimentaryTypes, walletBalances, onChange, onClose }: Props) {
   const [tab, setTab] = useState<Tab>('multi')
   const [localLines, setLocalLines] = useState<PaymentLine[]>(lines)
 
@@ -45,13 +48,18 @@ export default function PaymentModal({ total, lines, channels, complimentaryType
   const selectedChannel = selChannelId ? channels.find(c => c.id === selChannelId) : null
   const channelSubTypes = selectedChannel?.sub_types ?? []
 
-  const alreadyWalletPaid = localLines.filter(l => l.channelType === 'wallet').reduce((s, l) => s + l.amount, 0)
-  const availableWallet = walletBalance !== null ? Math.max(0, walletBalance - alreadyWalletPaid) : Infinity
+  // Wave 11: wallet pool is decided by the selected channel's sub_type (deposit | convert)
+  const selectedWalletKind = (selType === 'wallet' ? (selectedChannel?.sub_type as WalletKind | null | undefined) : null) ?? null
+  const walletPoolBalance = selectedWalletKind && walletBalances ? walletBalances[selectedWalletKind] : null
+  const alreadyWalletPaid = selectedWalletKind
+    ? localLines.filter(l => l.channelType === 'wallet' && (l.subType ?? 'deposit') === selectedWalletKind).reduce((s, l) => s + l.amount, 0)
+    : 0
+  const availableWallet = walletPoolBalance !== null ? Math.max(0, walletPoolBalance - alreadyWalletPaid) : Infinity
 
   const requiresChannel = (type: ChannelType) => type !== 'cash'
   const parsedAmount = parseFloat(addAmount)
   const effectiveAmount = !isNaN(parsedAmount) ? parsedAmount : (remaining > 0 ? remaining : 0)
-  const walletExceeded = selType === 'wallet' && walletBalance !== null && effectiveAmount > availableWallet
+  const walletExceeded = selType === 'wallet' && walletPoolBalance !== null && effectiveAmount > availableWallet
   const canAdd = effectiveAmount >= 1
     && (!requiresChannel(selType) || (!!selChannelId && (channelSubTypes.length === 0 || !!selSubTypeId)))
     && !walletExceeded
@@ -219,15 +227,19 @@ export default function PaymentModal({ total, lines, channels, complimentaryType
                 </select>
               )}
 
-              {/* Wallet balance card */}
-              {selType === 'wallet' && walletBalance !== null && (
-                <div className="flex items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2.5">
-                  <Wallet size={14} className="text-orange-500 flex-shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[10px] font-semibold text-orange-500 uppercase tracking-wide">ยอดเงินในกระเป๋า</p>
-                    <p className="text-sm font-bold text-orange-700">฿{fmt(walletBalance)}</p>
+              {/* Wallet balance card — shows the pool of the picked channel (Deposit / Convert) */}
+              {selType === 'wallet' && (
+                selectedWalletKind && walletPoolBalance !== null ? (
+                  <div className="flex items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2.5">
+                    <Wallet size={14} className="text-orange-500 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[10px] font-semibold text-orange-500 uppercase tracking-wide">{WALLET_KIND_LABELS[selectedWalletKind]} — คงเหลือใช้ได้</p>
+                      <p className="text-sm font-bold text-orange-700">฿{fmt(availableWallet)}</p>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <p className="text-xs text-gray-400 bg-gray-50 rounded-lg px-3 py-2">เลือกก่อนว่าเป็น Deposit หรือ Convert เพื่อดูยอดคงเหลือ</p>
+                )
               )}
 
               {/* Sub type picker — shown when selected channel has active sub_types */}
@@ -253,9 +265,9 @@ export default function PaymentModal({ total, lines, channels, complimentaryType
               )}
 
               {/* Wallet exceeded warning */}
-              {walletExceeded && (
+              {walletExceeded && selectedWalletKind && (
                 <p className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2 font-semibold">
-                  ยอดเงินมัดจำไม่เพียงพอ (คงเหลือ ฿{fmt(availableWallet)})
+                  {WALLET_KIND_LABELS[selectedWalletKind]}ไม่เพียงพอ (คงเหลือ ฿{fmt(availableWallet)})
                 </p>
               )}
 

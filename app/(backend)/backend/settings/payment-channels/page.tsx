@@ -105,8 +105,12 @@ export default function PaymentChannelsPage() {
     setSubTypes([])
     setNewSubTypeName('')
     setShowModal(true)
-    if (c.type === 'credit' || c.type === 'wallet') loadSubTypes(c.id)
+    // Wave 11: wallet sub_types are system-locked (deposit/convert) — never editable
+    if (c.type === 'credit') loadSubTypes(c.id)
   }
+
+  // Wave 11: wallet channels are system-defined (Deposit / Convert) — no create/delete/sub_type edits
+  const isWallet = (t: ChannelType) => t === 'wallet'
 
   const save = async () => {
     if (!form.name.trim()) { setError('กรุณากรอกชื่อ'); return }
@@ -121,6 +125,8 @@ export default function PaymentChannelsPage() {
         .eq('id', editing.id)
       if (err) { setError(err.message); setSaving(false); return }
     } else {
+      // Wave 11: wallet channels (Deposit/Convert) are system-defined — block creation
+      if (isWallet(form.type)) { setError('สร้างช่องทาง Wallet ใหม่ไม่ได้ (มีแค่ Deposit / Convert)'); setSaving(false); return }
       const typeCount = channels.filter(c => c.type === form.type).length
       const { data: newChannel, error: err } = await supabase
         .from('payment_channels')
@@ -129,7 +135,7 @@ export default function PaymentChannelsPage() {
         .single()
       if (err || !newChannel) { setError(err?.message ?? 'Insert failed'); setSaving(false); return }
 
-      if ((form.type === 'credit' || form.type === 'wallet') && pendingSubTypeNames.length > 0) {
+      if (form.type === 'credit' && pendingSubTypeNames.length > 0) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         await (supabase as any).from('payment_channel_sub_types').insert(
           pendingSubTypeNames.map(name => ({ channel_id: newChannel.id, name }))
@@ -210,7 +216,7 @@ export default function PaymentChannelsPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        {(c.type === 'credit' || c.type === 'wallet')
+                        {c.type === 'credit'
                           ? (c.payment_channel_sub_types && c.payment_channel_sub_types.length > 0
                               ? <div className="flex flex-wrap gap-1">
                                   {c.payment_channel_sub_types.map(s => (
@@ -266,21 +272,29 @@ export default function PaymentChannelsPage() {
               </div>
               <div>
                 <label className="text-xs font-semibold text-gray-700 mb-2 block">หมวด *</label>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {(['cash', 'credit', 'transfer', 'wallet'] as ChannelType[]).map(t => (
-                    <button
-                      key={t}
-                      onClick={() => setForm(f => ({ ...f, type: t }))}
-                      className={`rounded-xl py-2 text-xs font-semibold border transition-colors ${
-                        form.type === t
-                          ? TYPE_COLORS[t].replace('border-', '') + ' border-current'
-                          : 'border-gray-200 text-gray-500 hover:border-gray-400'
-                      }`}
-                    >
-                      {TYPE_LABELS[t]}
-                    </button>
-                  ))}
-                </div>
+                {editing && isWallet(form.type) ? (
+                  <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2.5 text-xs font-semibold text-orange-700">
+                    Wallet — ช่องทางระบบ ({form.name}) · แก้หมวดและ Sub Type ไม่ได้
+                  </div>
+                ) : (
+                  // Wallet is intentionally absent — wallet channels (Deposit/Convert) cannot be created here
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['cash', 'credit', 'transfer'] as ChannelType[]).map(t => (
+                      <button
+                        key={t}
+                        disabled={!!editing && t !== form.type}
+                        onClick={() => setForm(f => ({ ...f, type: t }))}
+                        className={`rounded-xl py-2 text-xs font-semibold border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                          form.type === t
+                            ? TYPE_COLORS[t].replace('border-', '') + ' border-current'
+                            : 'border-gray-200 text-gray-500 hover:border-gray-400'
+                        }`}
+                      >
+                        {TYPE_LABELS[t]}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               {/* sub_type text field — cash/transfer only */}
               {(form.type === 'cash' || form.type === 'transfer') && (
@@ -295,8 +309,8 @@ export default function PaymentChannelsPage() {
                 </div>
               )}
 
-              {/* sub_types list manager — credit/wallet only (edit mode) */}
-              {(form.type === 'credit' || form.type === 'wallet') && (
+              {/* sub_types list manager — credit only (wallet sub_types are system-locked, Wave 11) */}
+              {form.type === 'credit' && (
                 <div>
                   <label className="text-xs font-semibold text-gray-700 mb-2 block">
                     Sub Types

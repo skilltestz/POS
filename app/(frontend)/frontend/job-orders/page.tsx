@@ -310,6 +310,8 @@ function JobOrdersPageInner() {
       .from('service_balance')
       .select('id,sku_id,bundle_id,qty_total,qty_used,qty_locked,unit_value,transaction_id,skus(name,display_name,unit,service_id),transactions(receipt_no)')
       .eq('member_id', memberId)
+      .eq('is_voided', false)
+      .eq('converted_to_wallet', false)
       .order('created_at', { ascending: false })
 
     if (!rows) return
@@ -351,6 +353,19 @@ function JobOrdersPageInner() {
     setServiceRows([])
     setSelectedItems({})
   }
+
+  // Live-refresh remaining courses: if a course is converted/voided elsewhere while this
+  // page is open, the service_balance row changes and we reload so it disappears at once.
+  useEffect(() => {
+    if (!selectedMember) return
+    const channel = supabase
+      .channel(`jo-sb-${selectedMember.id}`)
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'service_balance', filter: `member_id=eq.${selectedMember.id}` },
+        () => loadServiceBalance(selectedMember.id))
+      .subscribe()
+    return () => { supabase.removeChannel(channel) }
+  }, [selectedMember]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleItem = (id: string, maxQty: number) => {
     if (maxQty === 0) return

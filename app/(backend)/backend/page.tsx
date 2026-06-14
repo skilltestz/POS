@@ -390,7 +390,7 @@ export default function BackendDashboard() {
     paymentBreakdownData, revenueTrendData, agencyData,
   }
 
-  if (layouts !== null && layouts.length === 0) {
+  if (!layouts || layouts.length === 0) {
     return <div className="h-full" />
   }
 
@@ -426,30 +426,19 @@ export default function BackendDashboard() {
         </div>
       </div>
 
-      {/* Loading skeleton */}
-      {layouts === null && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[0, 1, 2, 3].map(i => (
-            <div key={i} className="h-32 bg-gray-100 rounded-xl animate-pulse" />
-          ))}
-        </div>
-      )}
-
       {/* Dynamic grid */}
-      {layouts !== null && layouts.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {layouts.map(layout => {
-            const Renderer = DashboardRegistry[layout.dashboard_key]
-            if (!Renderer) return null
-            const isFullWidth = FULL_WIDTH_KEYS.has(layout.dashboard_key)
-            return (
-              <div key={layout.id} className={isFullWidth ? 'md:col-span-2' : ''}>
-                <Renderer ctx={ctx} />
-              </div>
-            )
-          })}
-        </div>
-      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {layouts.map(layout => {
+          const Renderer = DashboardRegistry[layout.dashboard_key]
+          if (!Renderer) return null
+          const isFullWidth = FULL_WIDTH_KEYS.has(layout.dashboard_key)
+          return (
+            <div key={layout.id} className={isFullWidth ? 'md:col-span-2' : ''}>
+              <Renderer ctx={ctx} />
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

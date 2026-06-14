@@ -8,10 +8,10 @@ import {
   UserCircle, ChevronDown, ChevronRight,
   LayoutGrid, BarChart2, GitBranch, Package,
   Boxes, Users, LogOut, Menu,
-  ClipboardCheck, SlidersHorizontal, Upload,
+  ClipboardCheck, SlidersHorizontal, Upload, Ban,
 } from 'lucide-react'
 import {
-  loadUserPermissions, can, canAccessBackend, BACKEND_FEATURES,
+  loadUserPermissions, can, canAccessBackend, canAccessFrontend, BACKEND_FEATURES,
   type AnyFeature,
 } from '@/lib/permissions'
 
@@ -150,10 +150,21 @@ function buildImportNav(perms: Set<AnyFeature>): NavSection[] {
   return [{ label: 'Import', icon: Upload, groups: [{ label: 'นำเข้าข้อมูล', items }] }]
 }
 
+function buildCustomerNav(perms: Set<AnyFeature>): NavSection[] {
+  if (!can(perms, BACKEND_FEATURES.CUSTOMER_MANAGEMENT)) return []
+  const items: NavLeaf[] = []
+  if (can(perms, BACKEND_FEATURES.CUSTOMER_VOID)) items.push({ label: 'Void รายการ', href: '/backend/customer/void' })
+  if (can(perms, BACKEND_FEATURES.CUSTOMER_CONVERT)) items.push({ label: 'Convert รายการ', href: '/backend/customer/convert' })
+  if (items.length === 0) return []
+  return [{ label: 'ระบบ', icon: Ban, groups: [{ label: 'Customer Management', items }] }]
+}
+
 function ExpandableSection({ section, pathname }: { section: NavSection; pathname: string }) {
-  const isUnderSection = section.groups.some(g => g.items.some(item => pathname.startsWith(item.href)))
+  const itemActive = (item: NavItem) =>
+    'href' in item ? pathname.startsWith(item.href) : item.children.some(c => pathname.startsWith(c.href))
+  const isUnderSection = section.groups.some(g => g.items.some(itemActive))
   const [open, setOpen] = useState(isUnderSection)
-  const activeGroup = section.groups.find(g => g.items.some(item => pathname.startsWith(item.href)))?.label ?? ''
+  const activeGroup = section.groups.find(g => g.items.some(itemActive))?.label ?? ''
 
   return (
     <div>
@@ -323,6 +334,13 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
       }
     }
     fetchCount()
+    // Realtime push: any insert/update/delete on transactions refreshes the badge
+    // instantly across users. Poll stays as a fallback if the socket drops.
+    const supabase = createClient()
+    const channel = supabase
+      .channel('approvals-badge')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, () => fetchCount())
+      .subscribe()
     const interval = setInterval(fetchCount, 60_000)
     // Instant badge update when approvals page approves/rejects, and on tab refocus
     const onFocus = () => { if (document.visibilityState === 'visible') fetchCount() }
@@ -330,6 +348,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
     document.addEventListener('visibilitychange', onFocus)
     return () => {
       clearInterval(interval)
+      supabase.removeChannel(channel)
       window.removeEventListener('approvals-refresh', fetchCount)
       document.removeEventListener('visibilitychange', onFocus)
     }
@@ -338,6 +357,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
   const reportSections = perms ? buildReportNav(perms) : []
   const sections = perms ? buildProductNav(perms) : []
   const importSections = perms ? buildImportNav(perms) : []
+  const customerSections = perms ? buildCustomerNav(perms) : []
 
   const staticLinks = perms ? [
     { href: '/backend', label: 'ภาพรวม', icon: LayoutGrid },
@@ -421,6 +441,17 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
           </>
         )}
 
+        {customerSections.length > 0 && (
+          <>
+            <div className="pt-2 pb-1">
+              <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
+            </div>
+            {customerSections.map(section => (
+              <ExpandableSection key={section.label} section={section} pathname={pathname} />
+            ))}
+          </>
+        )}
+
         {bottomLinks.length > 0 && (
           <>
             <div className="pt-2 pb-1">
@@ -447,12 +478,14 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
       </nav>
 
       <div className="border-t border-slate-700 p-3 space-y-2 flex-shrink-0">
+        {canAccessFrontend(perms) && (
         <button
           onClick={() => router.push('/select-portal')}
           className="w-full rounded-lg bg-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-600 transition-colors"
         >
           เปลี่ยนระบบ
         </button>
+        )}
         <button
           onClick={handleLogout}
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-red-900/40 px-4 py-2 text-sm text-red-400 hover:bg-red-900/60 transition-colors"

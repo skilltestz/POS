@@ -20,9 +20,12 @@ export async function GET(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data } = await (admin as any)
     .from('deposit_wallets')
-    .select('balance')
+    .select('balance, convert_balance')
     .eq('member_id', memberId)
     .single()
 
-  return NextResponse.json({ balance: data?.balance ?? 0 })
+  const deposit = data?.balance ?? 0
+  const convert = data?.convert_balance ?? 0
+  // `balance` kept for backward compatibility (= deposit pool)
+  return NextResponse.json({ balance: deposit, deposit, convert, total: deposit + convert })
 }

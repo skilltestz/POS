@@ -274,6 +274,18 @@ export default function ApprovalsPage() {
 
   useEffect(() => { load() }, [load])
 
+  // Realtime: reload the list when another user creates/approves/rejects a
+  // transaction so multiple approvers never act on a stale list.
+  useEffect(() => {
+    if (userBranchId === undefined) return
+    const supabase = createClient()
+    const channel = supabase
+      .channel('approvals-list')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'transactions' }, () => load())
+      .subscribe()
+    return () => { supabase.removeChannel(channel) }
+  }, [load, userBranchId])
+
   const notifySidebar = () => window.dispatchEvent(new CustomEvent('approvals-refresh'))
 
   const approve = async (tx: Transaction) => {
