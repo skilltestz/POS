@@ -6,7 +6,8 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, toISO, useTableSort } from '../../_components/report-utils'
+import { enqueueReport } from '@/lib/report-queue'
+import { todayRange, fmt, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -92,7 +93,7 @@ function getRateInfo(
 export default function DoctorConsultDfPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -326,23 +327,22 @@ export default function DoctorConsultDfPage() {
 
   // ── Search ──────────────────────────────────────────────────────────────────
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true)
-    try {
+    try { await enqueueReport(async () => {
       const sb = createClient()
       const { rates, groups } = await loadGroupTables(sb)
       const [cRows, dRows] = await Promise.all([loadConsult(sb, rates, groups), loadDf(sb, rates, groups)])
       setRows([...cRows, ...dRows].sort((a, b) => (b.datetime ?? '').localeCompare(a.datetime ?? '')))
       setSearched(true)
-    } finally {
-      setSearching(false)
-    }
+    }) } finally { setSearching(false) }
   }
 
   // ── Export ──────────────────────────────────────────────────────────────────
   const handleExport = () => {
     setExporting(true)
     try {
-      const ws = XLSX.utils.json_to_sheet(rows.map(r => ({
+      const ws = XLSX.utils.json_to_sheet(searchFiltered.map(r => ({
         'ประเภท': r.kind, 'วันที่เวลา': fmtBkk(r.datetime),
         'Transaction No.': r.txNo, 'Receipt No.': r.receiptNo, 'Job Order ID': r.joId ?? '',
         'ชื่อแพทย์': r.doctor, 'Doctor Group': r.doctorGroup,
@@ -359,9 +359,10 @@ export default function DoctorConsultDfPage() {
   }
 
   // ── Totals ───────────────────────────────────────────────────────────────────
-  const totalConsult = r2(rows.reduce((s, r) => s + (r.consultAmount ?? 0), 0))
-  const totalDf = r2(rows.reduce((s, r) => s + (r.dfAmount ?? 0), 0))
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'datetime', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+  const totalConsult = r2(searchFiltered.reduce((s, r) => s + (r.consultAmount ?? 0), 0))
+  const totalDf = r2(searchFiltered.reduce((s, r) => s + (r.dfAmount ?? 0), 0))
 
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
@@ -372,7 +373,10 @@ export default function DoctorConsultDfPage() {
       dateTo={dateTo} onDateToChange={setDateTo}
       onSearch={handleSearch} searching={searching}
       onExport={handleExport} exporting={exporting}
-      rowCount={rows.length} searched={searched}
+      rowCount={searchFiltered.length} searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       <div className="overflow-x-auto">
         <table className="w-full text-xs whitespace-nowrap">
@@ -400,7 +404,7 @@ export default function DoctorConsultDfPage() {
             </tr>
           </thead>
           <tbody>
-            {sorted.map(r => (
+            {paged.map(r => (
               <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
                 <Td>
                   <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${

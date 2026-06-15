@@ -6,7 +6,8 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, toISO, useTableSort } from '../../_components/report-utils'
+import { todayRange, fmt, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
+import { enqueueReport } from '@/lib/report-queue'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -54,7 +55,7 @@ function modeLabel(mode: string | null): string {
 export default function TherapistTaskPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -80,7 +81,7 @@ export default function TherapistTaskPage() {
   const handleSearch = async () => {
     if (searching) return
     setSearching(true)
-    try {
+    try { await enqueueReport(async () => {
       // Step 1: job_orders in date range + branch
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let joQ = (supabase as any)
@@ -183,27 +184,29 @@ export default function TherapistTaskPage() {
 
       setAllRows(result)
       setSearched(true)
-    } finally {
+    }) } finally {
       setSearching(false)
     }
   }
 
-  const rows = therapistFilter === 'all'
+  const dropdownFiltered = therapistFilter === 'all'
     ? allRows
     : allRows.filter(r => r.therapistId === therapistFilter)
 
-  const totalAmount = rows.reduce((s, r) => s + r.taskAmount, 0)
-  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'datetime', 'desc')
+  const { sorted, sortKey, sortDir, toggleSort } = useTableSort(dropdownFiltered, 'datetime', 'desc')
+  const { paged, filtered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+
+  const totalAmount = filtered.reduce((s, r) => s + r.taskAmount, 0)
 
   const handleExport = () => {
-    if (exporting || rows.length === 0) return
+    if (exporting || filtered.length === 0) return
     setExporting(true)
     try {
       const wsData = [
         ['วันที่/เวลา', 'Job Order No.', 'สาขา', 'Receipt No.', 'ผู้ช่วยแพทย์',
           'Category', 'Group', 'Type', 'Bundle Code', 'Service Code', 'บริการ',
           'Task', 'จำนวน', 'วิธีแบ่ง', 'ค่ามือ (บาท)'],
-        ...rows.map(r => [
+        ...filtered.map(r => [
           fmtDatetime(r.datetime),
           r.jobOrderNo,
           r.branchName,
@@ -238,26 +241,25 @@ export default function TherapistTaskPage() {
       onDateFromChange={setDateFrom} onDateToChange={setDateTo}
       onSearch={handleSearch} searching={searching}
       onExport={handleExport} exporting={exporting}
-      rowCount={rows.length} searched={searched}
+      rowCount={filtered.length} searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
+      filters={
+        <select
+          value={therapistFilter}
+          onChange={e => setTherapistFilter(e.target.value)}
+          className="text-xs border border-gray-300 rounded-lg px-2 py-1.5 text-gray-900 bg-white focus:outline-none focus:ring-1 focus:ring-violet-400"
+        >
+          <option value="all">ผู้ช่วยแพทย์ทั้งหมด</option>
+          {therapistOptions.map(t => (
+            <option key={t.id} value={t.id}>{t.name}</option>
+          ))}
+        </select>
+      }
     >
-      {rows.length > 0 && (
-        <>
-          {/* Therapist filter */}
-          <div className="px-4 py-2 border-b bg-gray-50 flex items-center gap-2">
-            <span className="text-xs text-gray-500 font-medium">กรอง:</span>
-            <select
-              value={therapistFilter}
-              onChange={e => setTherapistFilter(e.target.value)}
-              className="text-xs border border-gray-300 rounded-lg px-2 py-1.5 text-gray-900 bg-white focus:outline-none focus:ring-1 focus:ring-violet-400"
-            >
-              <option value="all">ผู้ช่วยแพทย์ทั้งหมด</option>
-              {therapistOptions.map(t => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="overflow-x-auto">
+      {paged.length > 0 && (
+        <div className="overflow-x-auto">
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="bg-gray-50">
@@ -279,7 +281,7 @@ export default function TherapistTaskPage() {
                 </tr>
               </thead>
               <tbody>
-                {sorted.map(r => (
+                {paged.map(r => (
                   <tr key={r.key} className="border-b border-gray-100 hover:bg-gray-50/50">
                     <Td>{fmtDatetime(r.datetime)}</Td>
                     <Td mono>{r.jobOrderNo}</Td>
@@ -306,8 +308,7 @@ export default function TherapistTaskPage() {
                 </tr>
               </tfoot>
             </table>
-          </div>
-        </>
+        </div>
       )}
     </ReportShell>
   )

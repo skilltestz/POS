@@ -6,7 +6,8 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, toISO, useTableSort } from '../../_components/report-utils'
+import { enqueueReport } from '@/lib/report-queue'
+import { todayRange, fmt, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ function getConsultRate(
 export default function DoctorConsultPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -81,8 +82,9 @@ export default function DoctorConsultPage() {
   const [doctorFilter, setDoctorFilter] = useState('all')
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true); setDoctorFilter('all')
-    try {
+    try { await enqueueReport(async () => {
       const sb = createClient()
 
       // Rate tables
@@ -197,18 +199,20 @@ export default function DoctorConsultPage() {
       }
       out.sort((a, b) => (b.datetime ?? '').localeCompare(a.datetime ?? ''))
       setRows(out)
-    } finally { setSearched(true); setSearching(false) }
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const doctors = ['all', ...new Set(rows.map(r => r.doctor))]
   const displayed = doctorFilter === 'all' ? rows : rows.filter(r => r.doctor === doctorFilter)
-  const totalConsult = r2(displayed.reduce((s, r) => s + r.consultAmount, 0))
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(displayed, 'datetime', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+  const totalConsult = r2(searchFiltered.reduce((s, r) => s + r.consultAmount, 0))
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const ws = XLSX.utils.json_to_sheet(displayed.map(r => ({
+      const ws = XLSX.utils.json_to_sheet(searchFiltered.map(r => ({
         'วันที่ เวลา': fmtDatetime(r.datetime), 'Contract No.': r.contractNo, 'Receipt No.': r.receiptNo,
         'ชื่อแพทย์': r.doctor, 'Doctor Group': r.doctorGroup,
         'SKU Kind': r.skuKind, 'Category': r.categoryName, 'Group': r.groupName, 'Type': r.typeName,
@@ -229,7 +233,10 @@ export default function DoctorConsultPage() {
       dateTo={dateTo} onDateToChange={setDateTo}
       onSearch={handleSearch} searching={searching}
       onExport={handleExport} exporting={exporting}
-      rowCount={displayed.length} searched={searched}
+      rowCount={searchFiltered.length} searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       {/* Doctor filter */}
       {searched && rows.length > 0 && (
@@ -266,7 +273,7 @@ export default function DoctorConsultPage() {
             </tr>
           </thead>
           <tbody>
-            {sorted.map(r => (
+            {paged.map(r => (
               <tr key={r.key} className="border-b border-gray-50 hover:bg-blue-50/30">
                 <Td>{fmtDatetime(r.datetime)}</Td>
                 <Td mono>{r.contractNo}</Td>
@@ -284,11 +291,11 @@ export default function DoctorConsultPage() {
                 <Td right><span className="font-semibold text-blue-700">{fmt(r.consultAmount)}</span></Td>
               </tr>
             ))}
-            {searched && displayed.length === 0 && (
+            {searched && searchFiltered.length === 0 && (
               <tr><td colSpan={14} className="text-center py-8 text-gray-400 text-sm">ไม่พบข้อมูล</td></tr>
             )}
           </tbody>
-          {searched && displayed.length > 0 && (
+          {searched && searchFiltered.length > 0 && (
             <tfoot>
               <tr className="border-t-2 border-blue-200 bg-blue-50 font-bold text-xs">
                 <td colSpan={13} className="px-3 py-2 text-right text-blue-700">รวม Consult ทั้งหมด</td>

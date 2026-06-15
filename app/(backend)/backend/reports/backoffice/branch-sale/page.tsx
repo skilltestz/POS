@@ -5,8 +5,9 @@ import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
+import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, fmtDate, toISO, cashSum, useTableSort, type PaymentForRatio } from '../../_components/report-utils'
+import { todayRange, fmt, fmtDate, toISO, cashSum, useTableSort, useReportPage, type PaymentForRatio } from '../../_components/report-utils'
 
 interface RawTx {
   id: string
@@ -36,7 +37,7 @@ interface BranchSaleRow {
 export default function BranchSaleReportPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -46,51 +47,53 @@ export default function BranchSaleReportPage() {
   const [searched, setSearched] = useState(false)
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true)
-    const supabase = createClient()
-    let query = supabase
-      .from('transactions')
-      .select(`
-        id, created_at, transaction_no, contract_no, branch_id,
-        branches(code, name),
-        transaction_payments(channel_type, is_complimentary, amount),
-        transaction_branches(branch_id, branch_code, branch_name, share_pct)
-      `)
-      // Wave 11: keep converted contracts — branch cash for the period sold must not disappear
-      .in('status', ['confirmed', 'converted'])
-      .gte('created_at', toISO(dateFrom))
-      .lte('created_at', toISO(dateTo, true))
-      .order('created_at', { ascending: false })
+    try { await enqueueReport(async () => {
+      const supabase = createClient()
+      let query = supabase
+        .from('transactions')
+        .select(`
+          id, created_at, transaction_no, contract_no, branch_id,
+          branches(code, name),
+          transaction_payments(channel_type, is_complimentary, amount),
+          transaction_branches(branch_id, branch_code, branch_name, share_pct)
+        `)
+        // Wave 11: keep converted contracts — branch cash for the period sold must not disappear
+        .in('status', ['confirmed', 'converted'])
+        .gte('created_at', toISO(dateFrom))
+        .lte('created_at', toISO(dateTo, true))
+        .order('created_at', { ascending: false })
 
-    if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
+      if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
 
-    const { data, error } = await query
-    if (error) { handleDbError(error, 'ดึงรายงานยอดขายสาขา'); setSearching(false); return }
+      const { data, error } = await query
+      if (error) { handleDbError(error, 'ดึงรายงานยอดขายสาขา'); return }
 
-    const out: BranchSaleRow[] = []
-    for (const tx of (data ?? []) as unknown as RawTx[]) {
-      const cash = cashSum(tx.transaction_payments ?? [])
-      const openBranch = tx.branches?.code ?? tx.branches?.name ?? '—'
-      for (const b of tx.transaction_branches ?? []) {
-        out.push({
-          key: `${tx.id}-${b.branch_id}`,
-          created_at: tx.created_at,
-          openBranch,
-          revenueBranch: b.branch_code ?? b.branch_name ?? '—',
-          transaction_no: tx.contract_no ?? tx.transaction_no,
-          value: Math.round(cash * (Number(b.share_pct) / 100) * 100) / 100,
-        })
+      const out: BranchSaleRow[] = []
+      for (const tx of (data ?? []) as unknown as RawTx[]) {
+        const cash = cashSum(tx.transaction_payments ?? [])
+        const openBranch = tx.branches?.code ?? tx.branches?.name ?? '—'
+        for (const b of tx.transaction_branches ?? []) {
+          out.push({
+            key: `${tx.id}-${b.branch_id}`,
+            created_at: tx.created_at,
+            openBranch,
+            revenueBranch: b.branch_code ?? b.branch_name ?? '—',
+            transaction_no: tx.contract_no ?? tx.transaction_no,
+            value: Math.round(cash * (Number(b.share_pct) / 100) * 100) / 100,
+          })
+        }
       }
-    }
-    setRows(out)
-    setSearched(true)
-    setSearching(false)
+      setRows(out)
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = rows.map(r => ({
+      const exportData = searchFiltered.map(r => ({
         'วันที่คีย์': fmtDate(r.created_at),
         'สาขาเปิดบิล': r.openBranch,
         'สาขายอดเข้า': r.revenueBranch,
@@ -106,8 +109,9 @@ export default function BranchSaleReportPage() {
     }
   }
 
-  const total = rows.reduce((s, r) => s + r.value, 0)
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+  const total = searchFiltered.reduce((s, r) => s + r.value, 0)
 
   return (
     <ReportShell
@@ -121,8 +125,11 @@ export default function BranchSaleReportPage() {
       searching={searching}
       onExport={handleExport}
       exporting={exporting}
-      rowCount={rows.length}
+      rowCount={searchFiltered.length}
       searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       <table className="w-full text-sm">
         <thead>
@@ -135,7 +142,7 @@ export default function BranchSaleReportPage() {
           </tr>
         </thead>
         <tbody>
-          {sorted.map(r => (
+          {paged.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.openBranch}</Td>

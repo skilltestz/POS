@@ -4,8 +4,9 @@ import { useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
+import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmtDate, toISO, useTableSort } from '../../_components/report-utils'
+import { todayRange, fmtDate, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
 import type { Tables } from '@/types/database'
 
 type Member = Tables<'members'> & {
@@ -39,7 +40,7 @@ function fullAddress(m: Member) {
 }
 
 export default function SpecialCustomersPage() {
-  const { from: initFrom, to: initTo } = currentMonthRange()
+  const { from: initFrom, to: initTo } = todayRange()
   const [dateFrom, setDateFrom] = useState(initFrom)
   const { handleDbError } = useAlert()
   const [dateTo, setDateTo] = useState(initTo)
@@ -48,35 +49,39 @@ export default function SpecialCustomersPage() {
   const [exporting, setExporting] = useState(false)
   const [searched, setSearched] = useState(false)
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true)
-    setSearched(true)
-    const supabase = createClient()
-    const { data, error: __dbErr } = await supabase
-      .from('members')
-      .select(`
-        id, created_at, member_code,
-        first_name, middle_name, last_name, nickname,
-        gender, date_of_birth, phone, phone_alt, email, line_id,
-        nationality,
-        address_no, address_tambon, address_province, address_zip,
-        source_channel, appointment_channel,
-        branches(code, name)
-      `)
-      .gte('created_at', toISO(dateFrom))
-      .lte('created_at', toISO(dateTo, true))
-      .order('created_at', { ascending: false })
+    try { await enqueueReport(async () => {
+      const supabase = createClient()
+      const { data, error: __dbErr } = await supabase
+        .from('members')
+        .select(`
+          id, created_at, member_code,
+          first_name, middle_name, last_name, nickname,
+          gender, date_of_birth, phone, phone_alt, email, line_id,
+          nationality,
+          address_no, address_tambon, address_province, address_zip,
+          source_channel, appointment_channel,
+          branches(code, name)
+        `)
+        .gte('created_at', toISO(dateFrom))
+        .lte('created_at', toISO(dateTo, true))
+        .order('created_at', { ascending: false })
 
-    if (handleDbError(__dbErr, 'ดึงรายงาน')) return
-    setRows((data ?? []) as Member[])
-    setSearching(false)
+      if (handleDbError(__dbErr, 'ดึงรายงาน')) return
+      setRows((data ?? []) as Member[])
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const handleExport = () => {
     setExporting(true)
-    const ws = XLSX.utils.json_to_sheet(rows.map(m => ({
+    const ws = XLSX.utils.json_to_sheet(searchFiltered.map(m => ({
       'สร้างเมื่อ': fmtDate(m.created_at),
+      'MemberID': m.member_code ?? '—',
       'สาขา': m.branches?.code ?? '—',
       'ชื่อ-นามสกุล': fullName(m),
       'เพศ': m.gender ?? '—',
@@ -104,12 +109,16 @@ export default function SpecialCustomersPage() {
       dateTo={dateTo} onDateToChange={setDateTo}
       onSearch={handleSearch} searching={searching}
       onExport={handleExport} exporting={exporting}
-      rowCount={rows.length} searched={searched}
+      rowCount={searchFiltered.length} searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       <table className="w-full">
         <thead className="sticky top-0">
           <tr>
             <SortableTh active={sortKey === 'created_at'} dir={sortDir} onClick={() => toggleSort('created_at')}>สร้างเมื่อ</SortableTh>
+            <SortableTh active={sortKey === 'member_code'} dir={sortDir} onClick={() => toggleSort('member_code')}>MemberID</SortableTh>
             <Th>สาขา</Th>
             <SortableTh active={sortKey === 'first_name'} dir={sortDir} onClick={() => toggleSort('first_name')}>ชื่อ-นามสกุล</SortableTh>
             <SortableTh active={sortKey === 'gender'} dir={sortDir} onClick={() => toggleSort('gender')}>เพศ</SortableTh>
@@ -126,9 +135,10 @@ export default function SpecialCustomersPage() {
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-50">
-          {sorted.map(m => (
+          {paged.map(m => (
             <tr key={m.id} className="hover:bg-gray-50 transition-colors">
               <Td>{fmtDate(m.created_at)}</Td>
+              <Td mono>{m.member_code ?? '—'}</Td>
               <Td>
                 <span className="inline-block px-2 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-mono font-semibold">
                   {m.branches?.code ?? '—'}
@@ -160,7 +170,7 @@ export default function SpecialCustomersPage() {
         </tbody>
         <tfoot className="border-t bg-gray-50">
           <tr>
-            <td colSpan={14} className="px-3 py-2 text-xs font-semibold text-gray-500">
+            <td colSpan={15} className="px-3 py-2 text-xs font-semibold text-gray-500">
               {rows.length} สมาชิก
             </td>
           </tr>

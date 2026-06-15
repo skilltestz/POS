@@ -6,9 +6,10 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Td, SortableTh } from '../../_components/ReportShell'
+import { enqueueReport } from '@/lib/report-queue'
 import {
-  currentMonthRange, fmt, fmtDate, toISO,
-  useTableSort,
+  todayRange, fmt, fmtDate, toISO,
+  useTableSort, useReportPage,
 } from '../../_components/report-utils'
 
 interface RawStaff {
@@ -76,7 +77,7 @@ interface CompRow {
 export default function ComplimentaryReportPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -112,82 +113,85 @@ export default function ComplimentaryReportPage() {
   }, [rows, approverFilter, keyedByFilter, compTypeFilter])
 
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(filtered, 'created_at', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true)
-    const supabase = createClient()
-    let query = supabase
-      .from('transactions')
-      .select(`
-        id, created_at, transaction_no, contract_no, receipt_no,
-        created_by_username, approved_by_username,
-        members(member_code),
-        transaction_payments(is_complimentary, complimentary_type_name),
-        transaction_items(
-          id, qty, unit_price, subtotal, net_amount,
-          service_id, sku_name, display_name, bundle_code,
-          category_name, group_name, type_name,
-          transaction_item_staff(staff_name, role, agency_id, agencies(agency_code, first_name, last_name))
-        )
-      `)
-      .eq('status', 'confirmed')
-      .like('contract_no', 'CP%')
-      .gte('created_at', toISO(dateFrom))
-      .lte('created_at', toISO(dateTo, true))
-      .order('created_at', { ascending: false })
+    try { await enqueueReport(async () => {
+      const supabase = createClient()
+      let query = supabase
+        .from('transactions')
+        .select(`
+          id, created_at, transaction_no, contract_no, receipt_no,
+          created_by_username, approved_by_username,
+          members(member_code),
+          transaction_payments(is_complimentary, complimentary_type_name),
+          transaction_items(
+            id, qty, unit_price, subtotal, net_amount,
+            service_id, sku_name, display_name, bundle_code,
+            category_name, group_name, type_name,
+            transaction_item_staff(staff_name, role, agency_id, agencies(agency_code, first_name, last_name))
+          )
+        `)
+        .eq('status', 'confirmed')
+        .like('contract_no', 'CP%')
+        .gte('created_at', toISO(dateFrom))
+        .lte('created_at', toISO(dateTo, true))
+        .order('created_at', { ascending: false })
 
-    if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
+      if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
 
-    const { data, error } = await query
-    if (error) { handleDbError(error, 'ดึงรายงาน Complimentary'); setSearching(false); return }
+      const { data, error } = await query
+      if (error) { handleDbError(error, 'ดึงรายงาน Complimentary'); return }
 
-    const out: CompRow[] = []
-    for (const tx of (data ?? []) as unknown as RawTx[]) {
-      const compPayment = tx.transaction_payments?.find(p => p.is_complimentary)
-      const compType = compPayment?.complimentary_type_name ?? '—'
+      const out: CompRow[] = []
+      for (const tx of (data ?? []) as unknown as RawTx[]) {
+        const compPayment = tx.transaction_payments?.find(p => p.is_complimentary)
+        const compType = compPayment?.complimentary_type_name ?? '—'
 
-      for (const item of tx.transaction_items ?? []) {
-        const salesStaff = (item.transaction_item_staff ?? []).filter(s => s.role === 'sales')
-        const staffName = salesStaff.length === 0
-          ? '—'
-          : [...new Set(salesStaff.map(s => {
-              if (s.agencies) {
-                return s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' ')
-              }
-              return s.staff_name
-            }))].join(', ')
+        for (const item of tx.transaction_items ?? []) {
+          const salesStaff = (item.transaction_item_staff ?? []).filter(s => s.role === 'sales')
+          const staffName = salesStaff.length === 0
+            ? '—'
+            : [...new Set(salesStaff.map(s => {
+                if (s.agencies) {
+                  return s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' ')
+                }
+                return s.staff_name
+              }))].join(', ')
 
-        out.push({
-          key: `${item.id}`,
-          created_at: tx.created_at,
-          transaction_no: tx.contract_no ?? tx.transaction_no,
-          receipt_no: tx.receipt_no,
-          member_code: tx.members?.member_code ?? null,
-          staff_name: staffName,
-          category_name: item.category_name ?? null,
-          group_name: item.group_name ?? null,
-          type_name: item.type_name ?? null,
-          bundle_code: item.bundle_code ?? null,
-          service_id: item.service_id ?? null,
-          service_name: item.display_name ?? item.sku_name ?? null,
-          qty: Number(item.qty),
-          unit_price: Number(item.unit_price),
-          sub_total: Number(item.subtotal),
-          comp_type: compType,
-          keyed_by: tx.created_by_username,
-          approved_by: tx.approved_by_username,
-        })
+          out.push({
+            key: `${item.id}`,
+            created_at: tx.created_at,
+            transaction_no: tx.contract_no ?? tx.transaction_no,
+            receipt_no: tx.receipt_no,
+            member_code: tx.members?.member_code ?? null,
+            staff_name: staffName,
+            category_name: item.category_name ?? null,
+            group_name: item.group_name ?? null,
+            type_name: item.type_name ?? null,
+            bundle_code: item.bundle_code ?? null,
+            service_id: item.service_id ?? null,
+            service_name: item.display_name ?? item.sku_name ?? null,
+            qty: Number(item.qty),
+            unit_price: Number(item.unit_price),
+            sub_total: Number(item.subtotal),
+            comp_type: compType,
+            keyed_by: tx.created_by_username,
+            approved_by: tx.approved_by_username,
+          })
+        }
       }
-    }
-    setRows(out)
-    setSearched(true)
-    setSearching(false)
+      setRows(out)
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = sorted.map(r => ({
+      const exportData = searchFiltered.map(r => ({
         'วันที่คีย์': fmtDate(r.created_at),
         'เลขที่ธุรกรรม': r.transaction_no,
         'เลขที่ใบเสร็จ': r.receipt_no ?? '',
@@ -215,7 +219,7 @@ export default function ComplimentaryReportPage() {
     }
   }
 
-  const totalSubTotal = filtered.reduce((s, r) => s + r.sub_total, 0)
+  const totalSubTotal = searchFiltered.reduce((s, r) => s + r.sub_total, 0)
 
   const th = (key: keyof CompRow, label: string) => (
     <SortableTh active={sortKey === key} dir={sortDir} onClick={() => toggleSort(key)}>{label}</SortableTh>
@@ -233,8 +237,11 @@ export default function ComplimentaryReportPage() {
       searching={searching}
       onExport={handleExport}
       exporting={exporting}
-      rowCount={filtered.length}
+      rowCount={searchFiltered.length}
       searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
       filters={
         <>
           <select value={approverFilter} onChange={e => setApproverFilter(e.target.value)}
@@ -278,7 +285,7 @@ export default function ComplimentaryReportPage() {
           </tr>
         </thead>
         <tbody>
-          {sorted.map(r => (
+          {paged.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.transaction_no}</Td>

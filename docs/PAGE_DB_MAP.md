@@ -1,5 +1,5 @@
 # Clinic-CRM — Page → DB Table Map
-Updated: 2026-06-02
+Updated: 2026-06-15 (rev 8 — Wave 17)
 Format: PAGE PATH | PERMISSION REQUIRED | READ TABLES | WRITE TABLES
 
 ## Auth
@@ -41,13 +41,18 @@ app/(backend)/backend/settings/complimentary-types/page.tsx    | backend_pos_set
 app/(backend)/backend/settings/payment-channels/page.tsx       | backend_pos_settings | payment_channels                              | payment_channels
 
 ## Backend — Reports
+app/(backend)/backend/reports/backoffice/agent/page.tsx             | backend_report_backoffice        | transactions, transaction_items, transaction_item_staff, transaction_payments, agencies | —
 app/(backend)/backend/reports/backoffice/branch-sale/page.tsx       | backend_report_backoffice        | transactions, transaction_items, transaction_branches | —
-app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | backend_report_backoffice        | transactions, transaction_items, transaction_item_staff, transaction_payments, agencies | —
-app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx    | backend_report_backoffice        | transactions, transaction_items, transaction_consult, skus, sku_categories, clinic_staff, doctor_groups, doctor_group_category_rates | —
-app/(backend)/backend/reports/backoffice/doctor-df/page.tsx         | backend_report_backoffice        | transactions, job_orders, job_order_items, job_order_item_tasks, service_balance, skus, sku_categories, clinic_staff, doctor_groups, doctor_group_category_rates | —
-app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | backend_report_backoffice        | transactions, job_orders, job_order_item_tasks, job_order_items, service_balance, skus, clinic_staff, doctor_groups, doctor_group_category_rates, sku_categories | —
+app/(backend)/backend/reports/backoffice/complimentary/page.tsx     | backend_report_backoffice        | transactions, transaction_payments, transaction_items, transaction_item_staff, members | —
+app/(backend)/backend/reports/backoffice/convert-history/page.tsx   | backend_report_backoffice        | transactions, transaction_items, transaction_payments, members | —
 app/(backend)/backend/reports/backoffice/daily-payment/page.tsx     | backend_report_backoffice        | transactions, transaction_payments            | —
+app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx    | backend_report_backoffice        | transactions, transaction_items, transaction_consult, skus, sku_categories, clinic_staff, doctor_groups, doctor_group_category_rates | —
+app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | backend_report_backoffice        | transactions, job_orders, job_order_item_tasks, job_order_items, service_balance, skus, clinic_staff, doctor_groups, doctor_group_category_rates, sku_categories | —
+app/(backend)/backend/reports/backoffice/doctor-df/page.tsx         | backend_report_backoffice        | transactions, job_orders, job_order_items, job_order_item_tasks, service_balance, skus, sku_categories, clinic_staff, doctor_groups, doctor_group_category_rates | —
+app/(backend)/backend/reports/backoffice/receipt-void-history/page.tsx | backend_report_backoffice     | transactions, users                           | —
+app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | backend_report_backoffice        | transactions, transaction_items, transaction_item_staff, transaction_payments, agencies | —
 app/(backend)/backend/reports/special/customers/page.tsx            | backend_report_special_customers | members                                       | —
+app/(backend)/backend/reports/special/servicebalance/page.tsx       | backend_report_special_customers | service_balance, members, skus, bundles       | —
 app/(backend)/backend/reports/customize/page.tsx                    | backend_reports                  | (dynamic — user-defined)                      | —
 
 ## Frontend

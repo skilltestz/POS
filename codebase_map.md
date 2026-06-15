@@ -1,5 +1,5 @@
 # Clinic-CRM — Codebase Map
-Updated: 2026-06-10 (rev 7)
+Updated: 2026-06-15 (rev 8)
 
 > **Usage:** Ctrl+F the path or table name. Compact table = quick lookup. Detailed Notes = complex flows.
 > For import chains, see `codebase_graph.md`.
@@ -45,14 +45,19 @@ app/(backend)/backend/import/hn/page.tsx              | Bulk import members from
 app/(backend)/backend/import/service-type/page.tsx    | Bulk import SKU service types from .xlsx              | ImportServicePage | sku_categories(r,w), sku_groups(r,w), sku_types(r,w), skus(w)
 
 APP — BACKEND (reports)
+app/(backend)/backend/reports/backoffice/agent/page.tsx             | ผลงาน Agent/Agency; cash perf × share%               | AgentReportPage     | transactions(r)+transaction_items(r)+transaction_item_staff(r)+transaction_payments(r)+agencies(r)
 app/(backend)/backend/reports/backoffice/branch-sale/page.tsx       | ยอดขายแยกตามสาขา; date range + branch filter         | BranchSalePage      | transactions(r)+transaction_items(r)+transaction_branches(r)
-app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | ผลงานพนักงานขาย; cash/deposit split                  | SaleCounselorPage   | transactions(r)+transaction_item_staff(r)+transaction_payments(r)+agencies(r)
-app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx    | ค่ามือแพทย์ Consult; consult_rate×net                | DoctorConsultPage   | transactions(r)+transaction_consult(r)+skus(r)+sku_categories(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)
-app/(backend)/backend/reports/backoffice/doctor-df/page.tsx         | ค่า DF แพทย์; df_rate×net                            | DoctorDfPage        | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+sku_categories(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)
-app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | ค่ามือแพทย์ Consult & DF รวม (legacy)               | DoctorConsultDFPage | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)+sku_categories(r)
+app/(backend)/backend/reports/backoffice/complimentary/page.tsx     | รายงาน Complimentary (CP contracts); dropdown approver/keyedBy/compType filter | ComplimentaryReportPage | transactions(r)+transaction_payments(r)+transaction_items(r)+transaction_item_staff(r)+members(r)
+app/(backend)/backend/reports/backoffice/convert-history/page.tsx   | ประวัติ Convert; ธุรกรรมที่ถูก convert               | ConvertHistoryPage  | transactions(r)+transaction_items(r)+transaction_payments(r)+members(r)
 app/(backend)/backend/reports/backoffice/daily-payment/page.tsx     | รับชำระเงินรายวัน; date range filter                 | DailyPaymentPage    | transactions(r)+transaction_payments(r)
+app/(backend)/backend/reports/backoffice/doctor-consult/page.tsx    | ค่ามือแพทย์ Consult; consult_rate×net; doctor pill filter | DoctorConsultPage | transactions(r)+transaction_consult(r)+skus(r)+sku_categories(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)
+app/(backend)/backend/reports/backoffice/doctor-consult-df/page.tsx | ค่ามือแพทย์ Consult & DF รวม                         | DoctorConsultDFPage | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)+sku_categories(r)
+app/(backend)/backend/reports/backoffice/doctor-df/page.tsx         | ค่า DF แพทย์; df_rate×net; doctor pill filter        | DoctorDfPage        | transactions(r)+job_orders(r)+job_order_item_tasks(r)+job_order_items(r)+service_balance(r)+skus(r)+sku_categories(r)+clinic_staff(r)+doctor_groups(r)+doctor_group_category_rates(r)
+app/(backend)/backend/reports/backoffice/receipt-void-history/page.tsx | ประวัติ Void ใบเสร็จ                              | ReceiptVoidHistoryPage | transactions(r)+users(r)
+app/(backend)/backend/reports/backoffice/sale-counselor/page.tsx    | ผลงานพนักงานขาย; cash/deposit split                  | SaleCounselorPage   | transactions(r)+transaction_item_staff(r)+transaction_payments(r)+agencies(r)
 app/(backend)/backend/reports/customize/page.tsx                    | Report Builder (custom query tool)                   | CustomizePage       | —
-app/(backend)/backend/reports/special/customers/page.tsx            | ข้อมูลลูกค้า                                         | CustomerRptPage     | members(r)
+app/(backend)/backend/reports/special/customers/page.tsx            | ข้อมูลลูกค้า; 15 cols incl. MemberID                 | CustomerRptPage     | members(r)
+app/(backend)/backend/reports/special/servicebalance/page.tsx       | คงเหลือบริการ (Service Balance); qty_remaining > 0   | ServiceBalanceReportPage | service_balance(r)+members(r)+skus(r)+bundles(r)
 
 APP — BACKEND (SKU management)
 app/(backend)/backend/skus/[kind]/page.tsx            | SKU list; TaskLinkPopup (service only)       | SkuListPage    | skus(r), sku_categories(r), sku_groups(r), sku_types(r), service_tasks(r), sku_service_tasks(r,w)
@@ -117,6 +122,7 @@ lib/member-form-shared.tsx | Shared constants + components for new/edit member f
 lib/member-helpers.ts      | Shared member code gen; used by members/new + import/hn                        | buildDatePrefix, generateMemberCode | members(r via RPC next_doc_no)
 lib/permissions.ts         | Feature flags; FEATURE_CHILDREN/PARENT tree; loadUserPermissions; can          | BACKEND_FEATURES, FRONTEND_FEATURES, ALL_FEATURES, FEATURE_LABELS, FEATURE_CHILDREN, FEATURE_PARENT, FEATURE_GROUPS | user_permissions(r)
 lib/sku-helpers.ts         | Price formatting; KIND_TITLES/DB/LABEL; isValidKind; code generators           | formatPrice, KIND_TITLES, KIND_DB, isValidKind, generateCategoryCode, generateGroupCode, generateTypeCode, generateSkuInternalId | sku_categories(r), sku_groups(r), sku_types(r), skus(r)
+lib/report-queue.ts        | Concurrency limiter for report fetches; max 3 concurrent                       | enqueueReport<T>()               | —
 lib/supabase.ts            | Re-export createClient from supabase-browser                                   | createClient                     | —
 lib/supabase-browser.ts    | Client-side Supabase (createBrowserClient)                                     | createClient                     | —
 lib/supabase-server.ts     | Server-side Supabase (cookies-based)                                           | createClient                     | —
@@ -224,6 +230,15 @@ opd_visit_job_orders   | id, opd_visit_id(→opd_visits), job_order_id
 
 **Super-admin:** 0 rows in `user_permissions` = all features.  
 **Cascade:** check child → auto-check ancestors; uncheck child (no siblings) → auto-uncheck parent.
+
+Rev 8 additions (2026-06-15 — Wave 17):
+- `lib/report-queue.ts`: `enqueueReport<T>()` — max 3 concurrent report fetches (queue-based)
+- `report-utils.ts`: added `todayRange()` (date default Today-Today) + `useReportPage<T>()` hook (global search + pagination, default 10/page)
+- `ReportShell.tsx`: new props `searchText`, `onSearchTextChange`, `pageSize`, `onPageSizeChange`, `page`, `onPageChange`, `totalPages`; Export button now `bg-emerald-600`
+- All 13 report pages updated: `todayRange` default, `enqueueReport` wrap, `useReportPage` (search+page), export/total from `searchFiltered`, table body from `paged`
+- Added 6 previously-undocumented report pages: agent, complimentary, convert-history, receipt-void-history, servicebalance (+ agent was also missing)
+- `special/customers` Task 1.1: MemberID column added (15 cols total)
+- `app/(backend)/layout.tsx`: sidebar labels + permission grouping cleaned (Tasks 2/3/4)
 
 Rev 7 additions:
 - `backend_import → [backend_import_hn, backend_import_service]`

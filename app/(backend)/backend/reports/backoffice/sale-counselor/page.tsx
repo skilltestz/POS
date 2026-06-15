@@ -6,10 +6,11 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
+import { enqueueReport } from '@/lib/report-queue'
 import {
-  currentMonthRange, fmt, fmtDate, toISO,
+  todayRange, fmt, fmtDate, toISO,
   cashRatio, itemPerformanceValue, type PaymentForRatio,
-  useTableSort,
+  useTableSort, useReportPage,
 } from '../../_components/report-utils'
 
 interface RawStaff {
@@ -67,7 +68,7 @@ interface CounselorRow {
 export default function SaleCounselorReportPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -86,9 +87,11 @@ export default function SaleCounselorReportPage() {
     [rows, staffFilter],
   )
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(filtered, 'created_at', 'desc')
+  const { paged, filtered: filteredPaged, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
 
   const handleSearch = async () => {
     setSearching(true)
+    try { await enqueueReport(async () => {
     const supabase = createClient()
     let query = supabase
       .from('transactions')
@@ -150,13 +153,13 @@ export default function SaleCounselorReportPage() {
     }
     setRows(out)
     setSearched(true)
-    setSearching(false)
+    }) } finally { setSearching(false) }
   }
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = sorted.map(r => ({
+      const exportData = filtered.map(r => ({
         'วันที่คีย์': fmtDate(r.created_at),
         'เลขที่ธุรกรรม': r.transaction_no,
         'เลขที่ใบเสร็จ': r.receipt_no ?? '',
@@ -193,8 +196,11 @@ export default function SaleCounselorReportPage() {
       searching={searching}
       onExport={handleExport}
       exporting={exporting}
-      rowCount={filtered.length}
+      rowCount={filteredPaged.length}
       searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
       filters={
         <select value={staffFilter} onChange={e => setStaffFilter(e.target.value)}
           className="text-xs text-gray-900 border border-gray-300 rounded-lg px-2 py-1.5 bg-white">
@@ -221,7 +227,7 @@ export default function SaleCounselorReportPage() {
           </tr>
         </thead>
         <tbody>
-          {sorted.map(r => (
+          {paged.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.transaction_no}</Td>

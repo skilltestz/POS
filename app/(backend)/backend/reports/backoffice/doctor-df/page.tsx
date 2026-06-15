@@ -6,7 +6,8 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, toISO, useTableSort } from '../../_components/report-utils'
+import { enqueueReport } from '@/lib/report-queue'
+import { todayRange, fmt, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
 
 interface DfRow {
   key: string
@@ -57,7 +58,7 @@ function getDfRate(
 export default function DoctorDfPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -68,8 +69,9 @@ export default function DoctorDfPage() {
   const [doctorFilter, setDoctorFilter] = useState('all')
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true); setDoctorFilter('all')
-    try {
+    try { await enqueueReport(async () => {
       const sb = createClient()
       const [{ data: gr }, { data: gd }] = await Promise.all([
         sb.from('doctor_group_category_rates').select('doctor_group_id, category_id, df_value, df_unit'),
@@ -162,18 +164,20 @@ export default function DoctorDfPage() {
       }
       out.sort((a, b) => (b.datetime ?? '').localeCompare(a.datetime ?? ''))
       setRows(out)
-    } finally { setSearched(true); setSearching(false) }
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const doctors = ['all', ...new Set(rows.map(r => r.doctor))]
   const displayed = doctorFilter === 'all' ? rows : rows.filter(r => r.doctor === doctorFilter)
-  const totalDf = r2(displayed.reduce((s, r) => s + r.dfAmount, 0))
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(displayed, 'datetime', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+  const totalDf = r2(searchFiltered.reduce((s, r) => s + r.dfAmount, 0))
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const ws = XLSX.utils.json_to_sheet(displayed.map(r => ({
+      const ws = XLSX.utils.json_to_sheet(searchFiltered.map(r => ({
         'วันที่ เวลา': fmtDatetime(r.datetime), 'Transaction No.': r.txNo, 'Receipt No.': r.receiptNo,
         'Job Order No.': r.joNo, 'ชื่อแพทย์': r.doctor, 'Doctor Group': r.doctorGroup,
         'บริการ': r.skuName, 'SKU Kind': r.skuKind, 'Category': r.categoryName,
@@ -193,7 +197,10 @@ export default function DoctorDfPage() {
       dateTo={dateTo} onDateToChange={setDateTo}
       onSearch={handleSearch} searching={searching}
       onExport={handleExport} exporting={exporting}
-      rowCount={displayed.length} searched={searched}
+      rowCount={searchFiltered.length} searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       {searched && rows.length > 0 && (
         <div className="mb-3 flex items-center gap-2 flex-wrap">
@@ -225,7 +232,7 @@ export default function DoctorDfPage() {
             </tr>
           </thead>
           <tbody>
-            {sorted.map(r => (
+            {paged.map(r => (
               <tr key={r.key} className="border-b border-gray-50 hover:bg-emerald-50/30">
                 <Td>{fmtDatetime(r.datetime)}</Td>
                 <Td mono>{r.txNo}</Td>
@@ -242,11 +249,11 @@ export default function DoctorDfPage() {
                 <Td right><span className="font-semibold text-emerald-700">{fmt(r.dfAmount)}</span></Td>
               </tr>
             ))}
-            {searched && displayed.length === 0 && (
+            {searched && searchFiltered.length === 0 && (
               <tr><td colSpan={13} className="text-center py-8 text-gray-400 text-sm">ไม่พบข้อมูล</td></tr>
             )}
           </tbody>
-          {searched && displayed.length > 0 && (
+          {searched && searchFiltered.length > 0 && (
             <tfoot>
               <tr className="border-t-2 border-emerald-200 bg-emerald-50 font-bold text-xs">
                 <td colSpan={12} className="px-3 py-2 text-right text-emerald-700">รวม DF ทั้งหมด</td>

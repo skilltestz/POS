@@ -1,5 +1,5 @@
 # Data Flow Report — Clinic CRM
-> จัดทำ: 2026-06-02 | วัตถุประสงค์: mapping field ที่ user กรอกในแต่ละหน้า → DB table/column สำหรับ Report
+> จัดทำ: 2026-06-02 | อัปเดต: 2026-06-15 (Wave 17) | วัตถุประสงค์: mapping field ที่ user กรอกในแต่ละหน้า → DB table/column สำหรับ Report
 
 ---
 
@@ -549,18 +549,36 @@
 | Table | หน้าที่เขียน | ใช้ทำ Report |
 |---|---|---|
 | `members` | สร้าง HN, แก้ไขลูกค้า | ข้อมูลลูกค้า, demographics |
-| `transactions` | POS, Approvals | ยอดขาย, รายรับ |
+| `transactions` | POS, Approvals | ยอดขาย, รายรับ, convert-history, complimentary, void-history |
 | `transaction_items` | POS | รายการสินค้า/บริการที่ขาย |
-| `transaction_item_staff` | POS | ผลงานพนักงาน/เอเจนซี่ |
+| `transaction_item_staff` | POS | ผลงานพนักงาน/เอเจนซี่, agent report |
 | `transaction_branches` | POS | รายได้แบ่งตามสาขา |
 | `transaction_consult` | POS | ค่า consult แพทย์ |
-| `transaction_payments` | POS | การชำระเงินแต่ละช่องทาง |
-| `service_balance` | Approvals, JO | balance คงเหลือบริการ |
+| `transaction_payments` | POS | การชำระเงินแต่ละช่องทาง, daily-payment, complimentary |
+| `service_balance` | Approvals, JO | balance คงเหลือบริการ (servicebalance report) |
 | `job_orders` | Job Orders | การใช้บริการ |
-| `job_order_item_tasks` | Job Orders | commission tasks |
+| `job_order_item_tasks` | Job Orders | commission tasks, doctor-df/consult-df |
 | `opd_visits` | OPD | การเข้าพบ |
 | `clinic_staff` | Settings | ข้อมูลหมอ/เทอราพิสต์ |
 | `skus` | SKU form | ข้อมูล SKU |
+| `bundles` | Bundle form | bundle code ใน servicebalance report |
 | `deposit_wallets` | Approvals | วงเงิน |
-| `users` | Sales Staff | ข้อมูลพนักงาน |
+| `users` | Sales Staff | ข้อมูลพนักงาน, void-history (voided_by) |
 | `branches` | Branches | ข้อมูลสาขา |
+
+## Report Infrastructure (Wave 17 — 2026-06-15)
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `lib/report-queue.ts` | `enqueueReport<T>()` — max 3 concurrent fetches (queue-based); ป้องกัน DB overload |
+| `report-utils.ts: todayRange()` | Default date range = Today–Today (แทน currentMonthRange) |
+| `report-utils.ts: useReportPage<T>()` | Client-side global search (substring all columns) + pagination (10/25/50/page) |
+| `ReportShell.tsx` | Export button = emerald filled; sub-toolbar แสดงหลัง search; pagination footer |
+
+**Data flow ทุก report page (Wave 17):**
+```
+DB fetch (all rows) → useTableSort (sort) → useReportPage (global search filter → paginate)
+                                                              ↓              ↓
+                                                        searchFiltered    paged
+                                                    (Export + Total)  (Table body)
+```

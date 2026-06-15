@@ -156,10 +156,10 @@ function buildImportNav(perms: Set<AnyFeature>): NavSection[] {
 function buildCustomerNav(perms: Set<AnyFeature>): NavSection[] {
   if (!can(perms, BACKEND_FEATURES.CUSTOMER_MANAGEMENT)) return []
   const items: NavLeaf[] = []
-  if (can(perms, BACKEND_FEATURES.CUSTOMER_VOID)) items.push({ label: 'Void รายการ', href: '/backend/customer/void' })
-  if (can(perms, BACKEND_FEATURES.CUSTOMER_CONVERT)) items.push({ label: 'Convert รายการ', href: '/backend/customer/convert' })
+  if (can(perms, BACKEND_FEATURES.CUSTOMER_VOID)) items.push({ label: 'Void ธุรกรรม', href: '/backend/customer/void' })
+  if (can(perms, BACKEND_FEATURES.CUSTOMER_CONVERT)) items.push({ label: 'Convert ธุรกรรม', href: '/backend/customer/convert' })
   if (items.length === 0) return []
-  return [{ label: 'ระบบ', icon: Ban, groups: [{ label: 'Customer Management', items }] }]
+  return [{ label: 'Customer System', icon: Ban, groups: [{ label: 'Transaction Management', items }] }]
 }
 
 function ExpandableSection({ section, pathname }: { section: NavSection; pathname: string }) {
@@ -369,9 +369,9 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
     can(perms, BACKEND_FEATURES.APPROVALS) ? { href: '/backend/approvals', label: 'รออนุมัติ', icon: ClipboardCheck } : null,
   ].filter(Boolean) as { href: string; label: string; icon: React.ElementType }[] : []
 
-  const bottomLinks = perms ? [
-    can(perms, BACKEND_FEATURES.USERS) ? { href: '/backend/users', label: 'จัดการสิทธิ์เข้าถึง', icon: Users } : null,
+  const permissionLinks = perms ? [
     can(perms, BACKEND_FEATURES.SALES_STAFF) ? { href: '/backend/sales-staff/usermanagement', label: 'จัดการข้อมูล User', icon: Users } : null,
+    can(perms, BACKEND_FEATURES.USERS) ? { href: '/backend/users', label: 'จัดการสิทธิ์เข้าถึง', icon: Users } : null,
     can(perms, BACKEND_FEATURES.SALES_STAFF) ? { href: '/backend/sales-staff/userrole', label: 'จัดการ Role', icon: Users } : null,
   ].filter(Boolean) as { href: string; label: string; icon: React.ElementType }[] : []
 
@@ -462,7 +462,7 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
             {customerSections.length > 0 && (
               <>
                 <div className="pt-2 pb-1">
-                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Customer System</p>
                 </div>
                 {customerSections.map(section => (
                   <ExpandableSection key={section.label} section={section} pathname={pathname} />
@@ -470,12 +470,12 @@ export default function BackendLayout({ children }: { children: React.ReactNode 
               </>
             )}
 
-            {bottomLinks.length > 0 && (
+            {permissionLinks.length > 0 && (
               <>
                 <div className="pt-2 pb-1">
-                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">ระบบ</p>
+                  <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Permission</p>
                 </div>
-                {bottomLinks.map(({ href, label, icon: Icon }) => {
+                {permissionLinks.map(({ href, label, icon: Icon }) => {
                   const active = pathname === href
                   return (
                     <Link

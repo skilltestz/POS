@@ -5,8 +5,9 @@ import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
+import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
-import { currentMonthRange, fmt, fmtDate, toISO, paymentLevels, useTableSort } from '../../_components/report-utils'
+import { todayRange, fmt, fmtDate, toISO, paymentLevels, useTableSort, useReportPage } from '../../_components/report-utils'
 
 interface RawPayment {
   id: string
@@ -38,7 +39,7 @@ interface PaymentRow {
 export default function DailyPaymentReportPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -48,51 +49,53 @@ export default function DailyPaymentReportPage() {
   const [searched, setSearched] = useState(false)
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true)
-    const supabase = createClient()
-    let query = supabase
-      .from('transactions')
-      .select(`
-        id, created_at, transaction_no, contract_no,
-        branches(code, name),
-        transaction_payments(id, channel_type, channel_name, sub_type, amount)
-      `)
-      .eq('status', 'confirmed')
-      .gte('created_at', toISO(dateFrom))
-      .lte('created_at', toISO(dateTo, true))
-      .order('created_at', { ascending: false })
+    try { await enqueueReport(async () => {
+      const supabase = createClient()
+      let query = supabase
+        .from('transactions')
+        .select(`
+          id, created_at, transaction_no, contract_no,
+          branches(code, name),
+          transaction_payments(id, channel_type, channel_name, sub_type, amount)
+        `)
+        .eq('status', 'confirmed')
+        .gte('created_at', toISO(dateFrom))
+        .lte('created_at', toISO(dateTo, true))
+        .order('created_at', { ascending: false })
 
-    if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
+      if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
 
-    const { data, error } = await query
-    if (error) { handleDbError(error, 'ดึงรายงานรับชำระเงิน'); setSearching(false); return }
+      const { data, error } = await query
+      if (error) { handleDbError(error, 'ดึงรายงานรับชำระเงิน'); return }
 
-    const out: PaymentRow[] = []
-    for (const tx of (data ?? []) as unknown as RawTx[]) {
-      const branch = tx.branches?.code ?? tx.branches?.name ?? '—'
-      for (const p of tx.transaction_payments ?? []) {
-        const lv = paymentLevels(p)
-        out.push({
-          key: p.id,
-          created_at: tx.created_at,
-          branch,
-          transaction_no: tx.contract_no ?? tx.transaction_no,
-          category: lv.category,
-          group: lv.group,
-          type: lv.type,
-          amount: Math.round(Number(p.amount) * 100) / 100,
-        })
+      const out: PaymentRow[] = []
+      for (const tx of (data ?? []) as unknown as RawTx[]) {
+        const branch = tx.branches?.code ?? tx.branches?.name ?? '—'
+        for (const p of tx.transaction_payments ?? []) {
+          const lv = paymentLevels(p)
+          out.push({
+            key: p.id,
+            created_at: tx.created_at,
+            branch,
+            transaction_no: tx.contract_no ?? tx.transaction_no,
+            category: lv.category,
+            group: lv.group,
+            type: lv.type,
+            amount: Math.round(Number(p.amount) * 100) / 100,
+          })
+        }
       }
-    }
-    setRows(out)
-    setSearched(true)
-    setSearching(false)
+      setRows(out)
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = rows.map(r => ({
+      const exportData = searchFiltered.map(r => ({
         'วันที่คีย์': fmtDate(r.created_at),
         'สาขาต้นทาง': r.branch,
         'เลขที่ธุรกรรม': r.transaction_no,
@@ -110,8 +113,9 @@ export default function DailyPaymentReportPage() {
     }
   }
 
-  const total = rows.reduce((s, r) => s + r.amount, 0)
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+  const total = searchFiltered.reduce((s, r) => s + r.amount, 0)
 
   return (
     <ReportShell
@@ -125,8 +129,11 @@ export default function DailyPaymentReportPage() {
       searching={searching}
       onExport={handleExport}
       exporting={exporting}
-      rowCount={rows.length}
+      rowCount={searchFiltered.length}
       searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       <table className="w-full text-sm">
         <thead>
@@ -141,7 +148,7 @@ export default function DailyPaymentReportPage() {
           </tr>
         </thead>
         <tbody>
-          {sorted.map(r => (
+          {paged.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.branch}</Td>

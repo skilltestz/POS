@@ -6,10 +6,11 @@ import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import * as XLSX from 'xlsx'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
+import { enqueueReport } from '@/lib/report-queue'
 import {
-  currentMonthRange, fmt, fmtDate, toISO,
+  todayRange, fmt, fmtDate, toISO,
   cashRatio, itemPerformanceValue, type PaymentForRatio,
-  useTableSort,
+  useTableSort, useReportPage,
 } from '../../_components/report-utils'
 
 interface RawStaff {
@@ -65,7 +66,7 @@ interface AgentRow {
 export default function AgentReportPage() {
   const { selectedBranchId } = useBranch()
   const { handleDbError } = useAlert()
-  const { from: defFrom, to: defTo } = currentMonthRange()
+  const { from: defFrom, to: defTo } = todayRange()
 
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -75,73 +76,75 @@ export default function AgentReportPage() {
   const [searched, setSearched] = useState(false)
 
   const handleSearch = async () => {
+    if (searching) return
     setSearching(true)
-    const supabase = createClient()
-    let query = supabase
-      .from('transactions')
-      .select(`
-        id, created_at, transaction_no, contract_no, receipt_no,
-        members(member_code),
-        transaction_payments(channel_type, is_complimentary, amount),
-        transaction_items(
-          id, net_amount, subtotal, sku_id,
-          service_id, sku_name, display_name,
-          bundle_code, category_name, group_name, type_name,
-          transaction_item_staff(
-            staff_name, role, share_pct, agency_id,
-            agencies(agency_code, first_name, last_name)
+    try { await enqueueReport(async () => {
+      const supabase = createClient()
+      let query = supabase
+        .from('transactions')
+        .select(`
+          id, created_at, transaction_no, contract_no, receipt_no,
+          members(member_code),
+          transaction_payments(channel_type, is_complimentary, amount),
+          transaction_items(
+            id, net_amount, subtotal, sku_id,
+            service_id, sku_name, display_name,
+            bundle_code, category_name, group_name, type_name,
+            transaction_item_staff(
+              staff_name, role, share_pct, agency_id,
+              agencies(agency_code, first_name, last_name)
+            )
           )
-        )
-      `)
-      // Wave 11: keep converted contracts — agent cash for the period sold must not disappear
-      .in('status', ['confirmed', 'converted'])
-      .gte('created_at', toISO(dateFrom))
-      .lte('created_at', toISO(dateTo, true))
-      .order('created_at', { ascending: false })
+        `)
+        // Wave 11: keep converted contracts — agent cash for the period sold must not disappear
+        .in('status', ['confirmed', 'converted'])
+        .gte('created_at', toISO(dateFrom))
+        .lte('created_at', toISO(dateTo, true))
+        .order('created_at', { ascending: false })
 
-    if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
+      if (selectedBranchId) query = query.eq('branch_id', selectedBranchId)
 
-    const { data, error } = await query
-    if (error) { handleDbError(error, 'ดึงรายงาน Agent'); setSearching(false); return }
+      const { data, error } = await query
+      if (error) { handleDbError(error, 'ดึงรายงาน Agent'); return }
 
-    const out: AgentRow[] = []
-    for (const tx of (data ?? []) as unknown as RawTx[]) {
-      const ratio = cashRatio(tx.transaction_payments ?? [])
-      for (const item of tx.transaction_items ?? []) {
-        const itemPerf = itemPerformanceValue(item.net_amount, ratio)
-        for (const s of item.transaction_item_staff ?? []) {
-          if (s.role !== 'agency') continue
-          const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
-          const agencyName = s.agencies
-            ? (s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' '))
-            : s.staff_name
-          out.push({
-            key: `${item.id}-${s.agency_id ?? s.staff_name}`,
-            created_at: tx.created_at,
-            transaction_no: tx.contract_no ?? tx.transaction_no,
-            receipt_no: tx.receipt_no,
-            member_code: tx.members?.member_code ?? null,
-            agency_name: agencyName ?? s.staff_name,
-            category_name: item.category_name ?? null,
-            group_name: item.group_name ?? null,
-            type_name: item.type_name ?? null,
-            bundle_code: item.bundle_code ?? null,
-            service_id: item.service_id ?? null,
-            service_name: item.display_name ?? item.sku_name ?? null,
-            value,
-          })
+      const out: AgentRow[] = []
+      for (const tx of (data ?? []) as unknown as RawTx[]) {
+        const ratio = cashRatio(tx.transaction_payments ?? [])
+        for (const item of tx.transaction_items ?? []) {
+          const itemPerf = itemPerformanceValue(item.net_amount, ratio)
+          for (const s of item.transaction_item_staff ?? []) {
+            if (s.role !== 'agency') continue
+            const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
+            const agencyName = s.agencies
+              ? (s.agencies.agency_code ?? [s.agencies.first_name, s.agencies.last_name].filter(Boolean).join(' '))
+              : s.staff_name
+            out.push({
+              key: `${item.id}-${s.agency_id ?? s.staff_name}`,
+              created_at: tx.created_at,
+              transaction_no: tx.contract_no ?? tx.transaction_no,
+              receipt_no: tx.receipt_no,
+              member_code: tx.members?.member_code ?? null,
+              agency_name: agencyName ?? s.staff_name,
+              category_name: item.category_name ?? null,
+              group_name: item.group_name ?? null,
+              type_name: item.type_name ?? null,
+              bundle_code: item.bundle_code ?? null,
+              service_id: item.service_id ?? null,
+              service_name: item.display_name ?? item.sku_name ?? null,
+              value,
+            })
+          }
         }
       }
-    }
-    setRows(out)
-    setSearched(true)
-    setSearching(false)
+      setRows(out)
+      setSearched(true)
+    }) } finally { setSearching(false) }
   }
 
   const handleExport = () => {
     setExporting(true)
     try {
-      const exportData = rows.map(r => ({
+      const exportData = searchFiltered.map(r => ({
         'วันที่คีย์': fmtDate(r.created_at),
         'เลขที่ธุรกรรม': r.transaction_no,
         'เลขที่ใบเสร็จ': r.receipt_no ?? '',
@@ -164,8 +167,9 @@ export default function AgentReportPage() {
     }
   }
 
-  const total = rows.reduce((s, r) => s + r.value, 0)
   const { sorted, sortKey, sortDir, toggleSort } = useTableSort(rows, 'created_at', 'desc')
+  const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
+  const total = searchFiltered.reduce((s, r) => s + r.value, 0)
 
   return (
     <ReportShell
@@ -179,8 +183,11 @@ export default function AgentReportPage() {
       searching={searching}
       onExport={handleExport}
       exporting={exporting}
-      rowCount={rows.length}
+      rowCount={searchFiltered.length}
       searched={searched}
+      searchText={searchText} onSearchTextChange={setSearchText}
+      pageSize={pageSize} onPageSizeChange={setPageSize}
+      page={page} onPageChange={setPage} totalPages={totalPages}
     >
       <table className="w-full text-sm">
         <thead>
@@ -200,7 +207,7 @@ export default function AgentReportPage() {
           </tr>
         </thead>
         <tbody>
-          {sorted.map(r => (
+          {paged.map(r => (
             <tr key={r.key} className="border-b border-gray-50 hover:bg-gray-50">
               <Td>{fmtDate(r.created_at)}</Td>
               <Td mono>{r.transaction_no}</Td>

@@ -1,5 +1,52 @@
 # Clinic-CRM — Import Dependency Graph
-Updated: 2026-06-10 (rev 7)
+Updated: 2026-06-15 (rev 8)
+
+## New in rev 8 (2026-06-15 — Wave 17)
+```
+lib/report-queue.ts
+  → (no internal deps — pure JS concurrency queue, MAX_CONCURRENT=3)
+
+-- All 13 report pages now also import:
+  → lib/report-queue.ts (enqueueReport)
+  → reports/_components/report-utils.ts (useReportPage, todayRange)
+
+-- Previously undocumented report pages (now added):
+app/(backend)/backend/reports/backoffice/agent/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → lib/report-queue.ts
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+  → xlsx [ext]
+
+app/(backend)/backend/reports/backoffice/complimentary/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → lib/report-queue.ts
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+  → xlsx [ext]
+
+app/(backend)/backend/reports/backoffice/convert-history/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → lib/report-queue.ts
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+  → xlsx [ext]
+
+app/(backend)/backend/reports/backoffice/receipt-void-history/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx, lib/branch-context.tsx
+  → lib/report-queue.ts
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+  → xlsx [ext]
+
+app/(backend)/backend/reports/special/servicebalance/page.tsx
+  → react [ext]
+  → lib/supabase-browser.ts, lib/alert-context.tsx
+  → lib/report-queue.ts
+  → reports/_components/ReportShell, reports/_components/report-utils.ts
+  → xlsx [ext]
+```
+Fan-out update: `lib/report-queue.ts` imported by all 13 report pages.
 
 ## New in rev 7 (2026-06-10)
 ```
@@ -390,6 +437,7 @@ app/api/job-orders/[id]/route.ts
 | `lib/branch-context.tsx` | (backend)/layout, (frontend)/layout, dashboard, customers, job-orders, pos/page → 6 |
 | `lib/sku-helpers.ts` | skus/[kind]/page, skus/[kind]/new/page, import/service-type → 3 |
 | `lib/alert-context.tsx` | All pages that do DB ops (~40+) |
+| `lib/report-queue.ts` | All 13 report pages (13) |
 | `lib/import-helpers.ts` | import/hn, import/service-type → 2 |
 | `lib/member-helpers.ts` | members/new, import/hn → 2 |
 | `lib/member-form-shared.tsx` | members/new → 1 |

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useCallback } from 'react'
 
 export type SortDir = 'asc' | 'desc'
 
@@ -38,6 +38,60 @@ export function currentMonthRange() {
   return {
     from: `${y}-${m}-01`,
     to: `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
+export function todayRange() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  const today = `${y}-${m}-${d}`
+  return { from: today, to: today }
+}
+
+export function useReportPage<T>(rows: T[], defaultPageSize = 10) {
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(defaultPageSize)
+  const [searchText, setSearchText] = useState('')
+
+  const filtered = useMemo(() => {
+    if (!searchText.trim()) return rows
+    const q = searchText.trim().toLowerCase()
+    return rows.filter(row =>
+      Object.values(row as Record<string, unknown>).some(v =>
+        v != null && String(v).toLowerCase().includes(q)
+      )
+    )
+  }, [rows, searchText])
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, totalPages)
+  const paged = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  )
+
+  const handlePageSizeChange = useCallback((n: number) => {
+    setPageSize(n)
+    setPage(1)
+  }, [])
+
+  const handleSearchTextChange = useCallback((v: string) => {
+    setSearchText(v)
+    setPage(1)
+  }, [])
+
+  return {
+    paged,
+    filtered,
+    page: safePage,
+    setPage,
+    pageSize,
+    setPageSize: handlePageSizeChange,
+    searchText,
+    setSearchText: handleSearchTextChange,
+    totalPages,
   }
 }
 
