@@ -37,8 +37,9 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient()
   const supabase = await createServerClient()
 
-  // Only confirmed transactions can be re-dated.
-  const { data: tx, error: txErr } = await supabase
+  // Only confirmed transactions can be re-dated. Read via admin so branch-scoped
+  // RLS (migration 06) doesn't hide cross-branch transactions from a permitted editor.
+  const { data: tx, error: txErr } = await admin
     .from('transactions')
     .select('id, created_at, transaction_no, status')
     .eq('id', transaction_id)
@@ -76,7 +77,7 @@ export async function POST(request: NextRequest) {
   if (logErr) return NextResponse.json({ error: `บันทึก log ไม่สำเร็จ: ${logErr.message}` }, { status: 500 })
 
   // Overwrite created_at so all reports (which filter by transactions.created_at) pick up the new period.
-  const { error: updErr } = await supabase
+  const { error: updErr } = await admin
     .from('transactions')
     .update({ created_at: newIso })
     .eq('id', transaction_id)

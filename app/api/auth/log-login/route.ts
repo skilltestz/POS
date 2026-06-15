@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase-server'
+import { createAdminClient } from '@/lib/customer-op-auth'
 
 export async function POST(request: NextRequest) {
   const supabase = await createClient()
@@ -11,13 +12,14 @@ export async function POST(request: NextRequest) {
   const userAgent = request.headers.get('user-agent') ?? 'unknown'
   const now = new Date().toISOString()
 
+  const admin = createAdminClient()
   await Promise.all([
-    supabase.from('user_login_logs').insert({
+    admin.from('user_login_logs').insert({
       user_id: user.id,
       ip_address: ip,
       user_agent: userAgent,
     }),
-    supabase.from('users').update({ last_login_at: now }).eq('id', user.id),
+    admin.from('users').update({ last_login_at: now }).eq('id', user.id),
   ])
 
   return NextResponse.json({ success: true })

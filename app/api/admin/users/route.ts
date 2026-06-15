@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
 
   const userId = authUser.user.id
 
-  const { error: profileError } = await supabase.from('users').insert({
+  const { error: profileError } = await admin.from('users').insert({
     id: userId,
     full_name,
     username: username.trim().toLowerCase(),
@@ -119,8 +119,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: profileError.message }, { status: 500 })
   }
 
-  // Block new user from super-admin bypass: insert one denied row so rows.length > 0
-  await supabase.from('user_permissions').insert({
+  // Block new user from super-admin bypass: insert one denied row so rows.length > 0.
+  // Use the admin (service-role) client so it bypasses the user_permissions RLS
+  // write policy (backend_users) — a sales-staff admin may not hold backend_users.
+  await admin.from('user_permissions').insert({
     user_id: userId,
     feature: 'frontend_pos',
     granted: false,
@@ -186,12 +188,12 @@ export async function PATCH(request: NextRequest) {
   const tasks: Promise<unknown>[] = []
 
   if (Object.keys(profileUpdates).length > 0) {
-    tasks.push(supabase.from('users').update(profileUpdates).eq('id', id))
+    tasks.push(admin.from('users').update(profileUpdates).eq('id', id))
   }
 
   if (logEntries.length > 0) {
     tasks.push(
-      supabase.from('user_change_logs').insert(
+      admin.from('user_change_logs').insert(
         logEntries.map(e => ({ ...e, user_id: id, changed_by: caller.id }))
       )
     )

@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
 
   // Atomic claim FIRST (before generating doc numbers): only the winner proceeds,
   // so the loser never consumes invoice/receipt sequence numbers — no gaps.
-  const { data: claimed } = await supabase
+  const { data: claimed } = await admin
     .from('transactions')
     .update({
       status: 'confirmed',
@@ -178,7 +178,7 @@ export async function POST(request: NextRequest) {
     generateNo(admin, 'receipt_no', receiptPrefix, branchCode),
   ])
 
-  const { error: stampErr } = await supabase
+  const { error: stampErr } = await admin
     .from('transactions')
     .update({ invoice_no: invoiceNo, receipt_no: receiptNo })
     .eq('id', transaction_id)
@@ -349,7 +349,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      await supabase.from('transaction_consult')
+      await admin.from('transaction_consult')
         .update({ split_amount: splitAmount, consult_fee: consultFee })
         .eq('id', row.id)
     }

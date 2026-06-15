@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServerClient } from '@/lib/supabase-server'
+import { createAdminClient } from '@/lib/customer-op-auth'
 
 interface ApproverInfo {
   user: { id: string }
@@ -70,7 +71,8 @@ export async function POST(request: NextRequest) {
     .from('users').select('username').eq('id', approver.user.id).single()
 
   // Atomic claim: only wins if still pending_approval — loser gets 409
-  const { data: claimed, error: claimErr } = await supabase
+  const admin = createAdminClient()
+  const { data: claimed, error: claimErr } = await admin
     .from('transactions')
     .update({
       status: 'cancelled',
