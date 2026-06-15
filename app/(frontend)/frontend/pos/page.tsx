@@ -139,8 +139,9 @@ export default function PosPage() {
   const { handleDbError } = useAlert()
 
   const holdTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const startHold = (fn: () => void) => { fn(); holdTimerRef.current = setInterval(fn, 120) }
-  const stopHold = () => { if (holdTimerRef.current) { clearInterval(holdTimerRef.current); holdTimerRef.current = null } }
+  const holdDelayRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const startHold = (fn: () => void) => { fn(); holdDelayRef.current = setTimeout(() => { holdTimerRef.current = setInterval(fn, 120) }, 400) }
+  const stopHold = () => { if (holdDelayRef.current) { clearTimeout(holdDelayRef.current); holdDelayRef.current = null } if (holdTimerRef.current) { clearInterval(holdTimerRef.current); holdTimerRef.current = null } }
   const [savedTx, setSavedTx] = useState<{ id: string; contractNo: string; total: number; memberName: string } | null>(null)
   const [showConsultWarn, setShowConsultWarn] = useState(false)
 

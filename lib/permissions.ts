@@ -2,6 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 export const BACKEND_FEATURES = {
   REPORTS: 'backend_reports',
+  REPORT_GENERAL: 'backend_report_general',
+  REPORT_GENERAL_BRANCH_SALE: 'backend_report_general_branch_sale',
+  REPORT_GENERAL_COUNSELOR: 'backend_report_general_counselor',
+  REPORT_GENERAL_DAILY: 'backend_report_general_daily',
   REPORT_BACKOFFICE: 'backend_report_backoffice',
   REPORT_BACKOFFICE_BRANCH_SALE: 'backend_report_backoffice_branch_sale',
   REPORT_BACKOFFICE_COUNSELOR: 'backend_report_backoffice_counselor',
@@ -62,6 +66,10 @@ export const ALL_FEATURES: AnyFeature[] = [
 
 export const FEATURE_LABELS: Record<AnyFeature, string> = {
   backend_reports: 'รายงาน',
+  backend_report_general: 'General Report',
+  backend_report_general_branch_sale: 'ยอดขายสาขา',
+  backend_report_general_counselor: 'ผลงานพนักงานขาย',
+  backend_report_general_daily: 'รับชำระเงินรายวัน',
   backend_report_backoffice: 'Backoffice Report',
   backend_report_backoffice_branch_sale: 'ยอดขายแยกตามสาขา',
   backend_report_backoffice_counselor: 'ผลงานพนักงานขาย',
@@ -112,7 +120,12 @@ export const FEATURE_LABELS: Record<AnyFeature, string> = {
 export const FEATURE_CHILDREN: Partial<Record<AnyFeature, AnyFeature[]>> = {
   backend_approvals: ['backend_approvals_cc', 'backend_approvals_cp', 'backend_approvals_edit_date', 'backend_approvals_print_receipt'],
   backend_dashboard: [],
-  backend_reports: ['backend_report_backoffice', 'backend_report_customize', 'backend_report_special'],
+  backend_reports: ['backend_report_general', 'backend_report_backoffice', 'backend_report_customize', 'backend_report_special'],
+  backend_report_general: [
+    'backend_report_general_branch_sale',
+    'backend_report_general_counselor',
+    'backend_report_general_daily',
+  ],
   backend_report_backoffice: [
     'backend_report_backoffice_branch_sale',
     'backend_report_backoffice_counselor',
@@ -135,6 +148,10 @@ export const FEATURE_PARENT: Partial<Record<AnyFeature, AnyFeature>> = {
   backend_approvals_cp: 'backend_approvals',
   backend_approvals_edit_date: 'backend_approvals',
   backend_approvals_print_receipt: 'backend_approvals',
+  backend_report_general: 'backend_reports',
+  backend_report_general_branch_sale: 'backend_report_general',
+  backend_report_general_counselor: 'backend_report_general',
+  backend_report_general_daily: 'backend_report_general',
   backend_report_backoffice: 'backend_reports',
   backend_report_backoffice_branch_sale: 'backend_report_backoffice',
   backend_report_backoffice_counselor: 'backend_report_backoffice',

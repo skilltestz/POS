@@ -25,6 +25,16 @@ function buildReportNav(perms: Set<AnyFeature>): NavSection[] {
   if (!can(perms, BACKEND_FEATURES.REPORTS)) return []
   const groups: NavGroup[] = []
 
+  if (can(perms, BACKEND_FEATURES.REPORT_GENERAL)) {
+    const items: NavLeaf[] = []
+    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_BRANCH_SALE))
+      items.push({ label: 'ยอดขายสาขา', href: '/backend/reports/general/branch-sale' })
+    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_COUNSELOR))
+      items.push({ label: 'ผลงานพนักงานขาย', href: '/backend/reports/general/sale-counselor' })
+    if (can(perms, BACKEND_FEATURES.REPORT_GENERAL_DAILY))
+      items.push({ label: 'รับชำระเงินรายวัน', href: '/backend/reports/general/daily-payment' })
+    if (items.length > 0) groups.push({ label: 'General Report', items })
+  }
 
   groups.push({ label: 'Tools', items: [{ label: 'Report Builder', href: '/backend/reports/customize' }] })
 
