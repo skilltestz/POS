@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import { todayRange, fmt, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
 import { enqueueReport } from '@/lib/report-queue'
@@ -198,7 +198,7 @@ export default function TherapistTaskPage() {
 
   const totalAmount = filtered.reduce((s, r) => s + r.taskAmount, 0)
 
-  const handleExport = () => {
+  const handleExport = async () => {
     if (exporting || filtered.length === 0) return
     setExporting(true)
     try {
@@ -225,10 +225,7 @@ export default function TherapistTaskPage() {
         ]),
         ['', '', '', '', '', '', '', '', '', '', '', '', '', 'รวม', totalAmount],
       ]
-      const ws = XLSX.utils.aoa_to_sheet(wsData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Therapist Task')
-      XLSX.writeFile(wb, `therapist-task-${dateFrom}-${dateTo}.xlsx`)
+      await downloadExcel(`therapist-task-${dateFrom}-${dateTo}.xlsx`, 'Therapist Task', wsData)
     } finally {
       setExporting(false)
     }

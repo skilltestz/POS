@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Td, SortableTh } from '../../_components/ReportShell'
 import { todayRange, fmt, fmtDate, toISO, cashSum, useTableSort, useReportPage, type PaymentForRatio } from '../../_components/report-utils'
@@ -99,7 +99,7 @@ export default function GeneralBranchSaleReportPage() {
     }) } finally { setSearching(false) }
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
       const exportData = searchFiltered.map(r => ({
@@ -109,10 +109,7 @@ export default function GeneralBranchSaleReportPage() {
         'เลขที่ธุรกรรม': r.transaction_no,
         'Performance เงินสด': Number(r.value),
       }))
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'ยอดขายสาขา')
-      XLSX.writeFile(wb, `branch_sale_${dateFrom}_${dateTo}.xlsx`)
+      await downloadExcel(`branch_sale_${dateFrom}_${dateTo}.xlsx`, 'ยอดขายสาขา', exportData.length ? [Object.keys(exportData[0]), ...exportData.map(r => Object.values(r))] : [])
     } finally {
       setExporting(false)
     }

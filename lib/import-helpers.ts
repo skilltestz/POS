@@ -1,17 +1,11 @@
-import * as XLSX from 'xlsx'
+import { downloadExcel, parseExcel } from '@/lib/excel'
 
-export function downloadTemplate(filename: string, headers: string[], sample?: string[][]): void {
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...(sample ?? [])])
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, 'Template')
-  XLSX.writeFile(wb, filename)
+export async function downloadTemplate(filename: string, headers: string[], sample?: string[][]): Promise<void> {
+  await downloadExcel(filename, 'Template', [headers, ...(sample ?? [])])
 }
 
 export async function parseXlsx(file: File): Promise<Record<string, string>[]> {
-  const buf = await file.arrayBuffer()
-  const wb = XLSX.read(buf, { type: 'array' })
-  const ws = wb.Sheets[wb.SheetNames[0]]
-  return XLSX.utils.sheet_to_json<Record<string, string>>(ws, { defval: '' })
+  return parseExcel(file)
 }
 
 export function isValidDate(y: number, m: number, d: number): boolean {

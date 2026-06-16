@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import { enqueueReport } from '@/lib/report-queue'
 import { todayRange, fmt, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
@@ -209,19 +209,17 @@ export default function DoctorConsultPage() {
   const { paged, filtered: searchFiltered, page, setPage, pageSize, setPageSize, searchText, setSearchText, totalPages } = useReportPage(sorted)
   const totalConsult = r2(searchFiltered.reduce((s, r) => s + r.consultAmount, 0))
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
-      const ws = XLSX.utils.json_to_sheet(searchFiltered.map(r => ({
+      const _exp = searchFiltered.map(r => ({
         'วันที่ เวลา': fmtDatetime(r.datetime), 'Contract No.': r.contractNo, 'Receipt No.': r.receiptNo,
         'ชื่อแพทย์': r.doctor, 'Doctor Group': r.doctorGroup,
         'SKU Kind': r.skuKind, 'Category': r.categoryName, 'Group': r.groupName, 'Type': r.typeName,
         'Bundle Code': r.bundleCode ?? '', 'Service ID': r.serviceId,
         'Net Amount (สัดส่วนหมอ)': r.netAmount, '%/฿ Consult': r.consultRate, 'Consult ฿': r.consultAmount,
-      })))
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Consult')
-      XLSX.writeFile(wb, `doctor_consult_${dateFrom}_${dateTo}.xlsx`)
+      }))
+      await downloadExcel(`doctor_consult_${dateFrom}_${dateTo}.xlsx`, 'Consult', _exp.length ? [Object.keys(_exp[0]), ..._exp.map(r => Object.values(r))] : [])
     } finally { setExporting(false) }
   }
 

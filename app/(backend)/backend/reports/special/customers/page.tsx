@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import { todayRange, fmtDate, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
@@ -77,9 +77,9 @@ export default function SpecialCustomersPage() {
     }) } finally { setSearching(false) }
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
-    const ws = XLSX.utils.json_to_sheet(searchFiltered.map(m => ({
+    const _exp = searchFiltered.map(m => ({
       'สร้างเมื่อ': fmtDate(m.created_at),
       'MemberID': m.member_code ?? '—',
       'สาขา': m.branches?.code ?? '—',
@@ -95,10 +95,8 @@ export default function SpecialCustomersPage() {
       'ที่อยู่': fullAddress(m) || '—',
       'รู้จักผ่าน': m.source_channel ?? '—',
       'จองผ่าน': m.appointment_channel ?? '—',
-    })))
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Special-ข้อมูลลูกค้า')
-    XLSX.writeFile(wb, `Special_ข้อมูลลูกค้า_${dateFrom}_${dateTo}.xlsx`)
+    }))
+    await downloadExcel(`Special_ข้อมูลลูกค้า_${dateFrom}_${dateTo}.xlsx`, 'Special-ข้อมูลลูกค้า', _exp.length ? [Object.keys(_exp[0]), ..._exp.map(r => Object.values(r))] : [])
     setExporting(false)
   }
 

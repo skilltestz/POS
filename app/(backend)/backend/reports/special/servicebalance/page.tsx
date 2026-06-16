@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import { todayRange, fmt, fmtDate, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
@@ -96,7 +96,7 @@ export default function ServiceBalanceReportPage() {
     }) } finally { setSearching(false) }
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
       const exportData = searchFiltered.map(r => ({
@@ -112,10 +112,7 @@ export default function ServiceBalanceReportPage() {
         'หน่วยค่า': r.unit_value,
         'มูลค่าคงเหลือ': r.value_remaining,
       }))
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Service Balance')
-      XLSX.writeFile(wb, `service_balance_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      await downloadExcel(`service_balance_${new Date().toISOString().slice(0, 10)}.xlsx`, 'Service Balance', exportData.length ? [Object.keys(exportData[0]), ...exportData.map(r => Object.values(r))] : [])
     } finally {
       setExporting(false)
     }

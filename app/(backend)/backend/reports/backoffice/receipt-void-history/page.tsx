@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import { enqueueReport } from '@/lib/report-queue'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import { todayRange, fmt, fmtDate, toISO, useTableSort, useReportPage } from '../../_components/report-utils'
@@ -80,7 +80,7 @@ export default function ReceiptVoidHistoryPage() {
     }) } finally { setSearching(false) }
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
       const exportData = searchFiltered.map(r => ({
@@ -92,10 +92,7 @@ export default function ReceiptVoidHistoryPage() {
         'ผู้ยกเลิก (username)': r.voided_by_username ?? '',
         'ชื่อ-นามสกุล': r.full_name ?? '',
       }))
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'ยกเลิกใบเสร็จ')
-      XLSX.writeFile(wb, `receipt_void_${dateFrom}_${dateTo}.xlsx`)
+      await downloadExcel(`receipt_void_${dateFrom}_${dateTo}.xlsx`, 'ยกเลิกใบเสร็จ', exportData.length ? [Object.keys(exportData[0]), ...exportData.map(r => Object.values(r))] : [])
     } finally {
       setExporting(false)
     }

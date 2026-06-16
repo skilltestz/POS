@@ -13,7 +13,7 @@ import {
   type SkuKind,
 } from '@/lib/sku-helpers'
 import { parseDateTimeImport } from '@/lib/import-helpers'
-import * as XLSX from 'xlsx'
+import { downloadExcelMultiSheet, parseExcelRaw } from '@/lib/excel'
 
 interface CatRow { id: string; name: string; unique_code: string }
 interface GrpRow { id: string; name: string; category_id: string; unique_code: string }
@@ -158,19 +158,17 @@ export default function ImportProductTypePage() {
       supabase.from('sku_types').select('name,unique_code,sku_groups(name)').eq('kind', kindDb).eq('is_active', true).order('name'),
       supabase.from('sku_units').select('name').eq('kind', kindDb).eq('is_active', true).order('name'),
     ])
-    const wb = XLSX.utils.book_new()
-    const ws1 = XLSX.utils.aoa_to_sheet([HEADERS, ...SAMPLE_ROWS])
-    ws1['!cols'] = HEADERS.map(h => ({ wch: Math.max(h.length + 4, 16) }))
-    XLSX.utils.book_append_sheet(wb, ws1, 'ProductType')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code', 'Category Name'], ...(cats ?? []).map((c: any) => [c.unique_code, c.name])]), 'Categories')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code', 'Group Name', 'Category'], ...(grps ?? []).map((g: any) => [g.unique_code, g.name, g.sku_categories?.name ?? ''])]), 'Groups')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Code', 'Type Name', 'Group'], ...(typs ?? []).map((t: any) => [t.unique_code, t.name, t.sku_groups?.name ?? ''])]), 'Types')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Unit Name'], ...(units ?? []).map((u: any) => [u.name])]), 'Units')
-    XLSX.writeFile(wb, 'import-product-type-template.xlsx')
+    await downloadExcelMultiSheet('import-product-type-template.xlsx', [
+      { name: 'ProductType', rows: [HEADERS, ...SAMPLE_ROWS] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      { name: 'Categories', rows: [['Code', 'Category Name'], ...(cats ?? []).map((c: any) => [c.unique_code, c.name])] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      { name: 'Groups', rows: [['Code', 'Group Name', 'Category'], ...(grps ?? []).map((g: any) => [g.unique_code, g.name, g.sku_categories?.name ?? ''])] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      { name: 'Types', rows: [['Code', 'Type Name', 'Group'], ...(typs ?? []).map((t: any) => [t.unique_code, t.name, t.sku_groups?.name ?? ''])] },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      { name: 'Units', rows: [['Unit Name'], ...(units ?? []).map((u: any) => [u.name])] },
+    ])
   }
 
   async function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -178,10 +176,7 @@ export default function ImportProductTypePage() {
     if (!file) return
     setSummary(null); setImportError(''); setRows([]); setErrors([]); setNewCats([]); setNewGrps([]); setNewTyps([])
     try {
-      const buf = await file.arrayBuffer()
-      const wb = XLSX.read(buf, { type: 'array' })
-      const ws = wb.Sheets[wb.SheetNames[0]]
-      const rawAll = XLSX.utils.sheet_to_json<string[]>(ws, { header: 1, defval: '' }) as string[][]
+      const rawAll = await parseExcelRaw(file)
       const rawRows = rawAll.slice(1).filter(r => r.some(c => String(c).trim() !== ''))
       const { rows: parsed, errors: errs } = validateRows(rawRows)
       setErrors(errs); setRows(parsed)

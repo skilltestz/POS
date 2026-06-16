@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
 import { aggregateRows, bkkDateKey, compositeKey, type AggregatedRow } from '@/lib/report-aggregation'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import { GripVertical, X, Plus, Save, Play, Download } from 'lucide-react'
 import {
   currentMonthRange, fmt, fmtDate, toISO,
@@ -304,14 +304,11 @@ export default function V4ReportBuilderPage() {
     setSearching(false)
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
       const exportData = mode === 'summary' ? buildSummaryExport() : buildDetailExport()
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, mode === 'summary' ? 'Summary' : 'Report')
-      XLSX.writeFile(wb, `v4_report_${mode}_${dateFrom}_${dateTo}.xlsx`)
+      await downloadExcel(`v4_report_${mode}_${dateFrom}_${dateTo}.xlsx`, mode === 'summary' ? 'Summary' : 'Report', exportData.length ? [Object.keys(exportData[0]), ...exportData.map(r => Object.values(r))] : [])
     } finally { setExporting(false) }
   }
 

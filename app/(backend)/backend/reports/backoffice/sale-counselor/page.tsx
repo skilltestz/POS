@@ -4,7 +4,7 @@ import { useState, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import ReportShell, { Th, Td, SortableTh } from '../../_components/ReportShell'
 import { enqueueReport } from '@/lib/report-queue'
 import {
@@ -156,7 +156,7 @@ export default function SaleCounselorReportPage() {
     }) } finally { setSearching(false) }
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
       const exportData = filtered.map(r => ({
@@ -173,10 +173,7 @@ export default function SaleCounselorReportPage() {
         'Service Name': r.service_name ?? '',
         'Performance เงินสด': Number(r.value),
       }))
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'พนักงานขาย')
-      XLSX.writeFile(wb, `sale_counselor_${dateFrom}_${dateTo}.xlsx`)
+      await downloadExcel(`sale_counselor_${dateFrom}_${dateTo}.xlsx`, 'พนักงานขาย', exportData.length ? [Object.keys(exportData[0]), ...exportData.map(r => Object.values(r))] : [])
     } finally {
       setExporting(false)
     }

@@ -4,7 +4,7 @@ import { useState, useMemo } from 'react'
 import { createClient } from '@/lib/supabase-browser'
 import { useBranch } from '@/lib/branch-context'
 import { useAlert } from '@/lib/alert-context'
-import * as XLSX from 'xlsx'
+import { downloadExcel } from '@/lib/excel'
 import ReportShell, { Td, SortableTh } from '../../_components/ReportShell'
 import { enqueueReport } from '@/lib/report-queue'
 import {
@@ -188,7 +188,7 @@ export default function ComplimentaryReportPage() {
     }) } finally { setSearching(false) }
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
     setExporting(true)
     try {
       const exportData = searchFiltered.map(r => ({
@@ -210,10 +210,7 @@ export default function ComplimentaryReportPage() {
         'ผู้คีย์ขาย': r.keyed_by ?? '',
         'ผู้อนุมัติ': r.approved_by ?? '',
       }))
-      const ws = XLSX.utils.json_to_sheet(exportData)
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Complimentary')
-      XLSX.writeFile(wb, `complimentary_${dateFrom}_${dateTo}.xlsx`)
+      await downloadExcel(`complimentary_${dateFrom}_${dateTo}.xlsx`, 'Complimentary', exportData.length ? [Object.keys(exportData[0]), ...exportData.map(r => Object.values(r))] : [])
     } finally {
       setExporting(false)
     }
