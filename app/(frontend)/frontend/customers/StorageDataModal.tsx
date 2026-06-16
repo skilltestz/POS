@@ -31,11 +31,13 @@ export function StorageDataModal({ member, onClose }: { member: Member; onClose:
   const [files, setFiles] = useState<StorageFile[]>([])
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({})
   const [username, setUsername] = useState('')
+  const [userId, setUserId] = useState('')
   const [uploading, setUploading] = useState(false)
 
   useEffect(() => {
     supabase.auth.getUser().then(async ({ data }) => {
       if (!data.user) return
+      setUserId(data.user.id)
       const { data: u } = await supabase.from('users').select('username').eq('id', data.user.id).single()
       setUsername(u?.username ?? '')
     })
@@ -125,7 +127,20 @@ export function StorageDataModal({ member, onClose }: { member: Member; onClose:
       if (dbErr) {
         await supabase.storage.from('member-storage').remove([path]) // rollback orphan
         handleDbError(dbErr, `บันทึก ${f.name}`)
+        return
       }
+      await supabase.from('member_storage_audit_logs').insert({
+        member_id: member.id,
+        member_code: member.member_code,
+        action: 'upload',
+        file_name: f.name,
+        file_path: path,
+        mime_type: f.type,
+        size_bytes: f.size,
+        album_id: selectedAlbum.id,
+        performed_by_user_id: userId,
+        performed_by_username: username,
+      })
     }))
     setUploading(false)
     loadFiles(selectedAlbum)
@@ -137,17 +152,42 @@ export function StorageDataModal({ member, onClose }: { member: Member; onClose:
     if (storErr) { handleDbError(storErr, 'ลบไฟล์จาก storage'); return }
     const { error } = await supabase.from('member_storage_files').delete().eq('id', file.id)
     if (error) { handleDbError(error, 'ลบไฟล์'); return }
+    await supabase.from('member_storage_audit_logs').insert({
+      member_id: member.id,
+      member_code: member.member_code,
+      action: 'delete',
+      file_name: file.file_name,
+      file_path: file.file_path,
+      mime_type: file.mime_type,
+      size_bytes: file.size_bytes,
+      album_id: file.album_id,
+      performed_by_user_id: userId,
+      performed_by_username: username,
+    })
     setFiles(prev => prev.filter(f => f.id !== file.id))
     setSignedUrls(prev => { const n = { ...prev }; delete n[file.id]; return n })
   }
 
   async function deleteAlbum(album: Album) {
     if (!confirm(`ลบอัลบั้ม "${album.name}" และไฟล์ทั้งหมด?`)) return
-    const { data: rows } = await supabase.from('member_storage_files').select('file_path').eq('album_id', album.id)
-    const paths = (rows ?? []).map(r => r.file_path)
+    const { data: rows } = await supabase.from('member_storage_files').select('*').eq('album_id', album.id)
+    const fileRows = rows ?? []
+    const paths = fileRows.map(r => r.file_path)
     if (paths.length > 0) {
       const { error: storErr } = await supabase.storage.from('member-storage').remove(paths)
       if (storErr) { handleDbError(storErr, 'ลบไฟล์จาก storage'); return }
+      await Promise.all(fileRows.map(f => supabase.from('member_storage_audit_logs').insert({
+        member_id: member.id,
+        member_code: member.member_code,
+        action: 'delete',
+        file_name: f.file_name,
+        file_path: f.file_path,
+        mime_type: f.mime_type,
+        size_bytes: f.size_bytes,
+        album_id: f.album_id,
+        performed_by_user_id: userId,
+        performed_by_username: username,
+      })))
     }
     const { error } = await supabase.from('member_storage_albums').delete().eq('id', album.id)
     if (error) { handleDbError(error, 'ลบอัลบั้ม'); return }

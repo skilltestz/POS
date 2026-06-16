@@ -147,8 +147,10 @@ export default function ImportAmountTypePage() {
   useEffect(() => {
     ;(async () => {
       const supabase = createClient()
-      const perms = await loadUserPermissions(supabase)
-      if (!perms || !can(perms, BACKEND_FEATURES.IMPORT_AMOUNT)) { setPermitted(false); router.replace('/backend'); return }
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) { router.replace('/login'); return }
+      const perms = await loadUserPermissions(supabase, user.id)
+      if (!can(perms, BACKEND_FEATURES.IMPORT_AMOUNT)) { setPermitted(false); router.replace('/backend'); return }
       setPermitted(true)
     })()
   }, [router])
