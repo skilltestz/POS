@@ -70,6 +70,7 @@ export default function GeneralSaleCounselorReportPage() {
 
   const [branchId, setBranchId] = useState<string | null>(null)
   const [fullName, setFullName] = useState<string | null>(null)
+  const [username, setUsername] = useState<string | null>(null)
   const [profileReady, setProfileReady] = useState(false)
   const [dateFrom, setDateFrom] = useState(defFrom)
   const [dateTo, setDateTo] = useState(defTo)
@@ -83,9 +84,10 @@ export default function GeneralSaleCounselorReportPage() {
     supabase.auth.getUser().then(async ({ data: { user } }) => {
       if (!user) { setProfileReady(true); return }
       const { data: profile } = await supabase
-        .from('users').select('default_branch_id, full_name').eq('id', user.id).single()
+        .from('users').select('default_branch_id, full_name, username').eq('id', user.id).single()
       setBranchId(profile?.default_branch_id ?? null)
       setFullName(profile?.full_name ?? null)
+      setUsername(profile?.username ?? null)
       setProfileReady(true)
     })
   }, [])
@@ -96,7 +98,7 @@ export default function GeneralSaleCounselorReportPage() {
   const handleSearch = async () => {
     if (searching) return
     if (!branchId) { handleDbError({ message: 'ยังไม่ได้ตั้งสาขาให้ผู้ใช้' }, 'ดึงรายงานพนักงานขาย'); return }
-    if (!fullName) { handleDbError({ message: 'ผู้ใช้ไม่มีชื่อ (full_name) — ไม่สามารถกรองผลงานตัวเองได้' }, 'ดึงรายงานพนักงานขาย'); return }
+    if (!username) { handleDbError({ message: 'ผู้ใช้ไม่มี username — ไม่สามารถกรองผลงานตัวเองได้' }, 'ดึงรายงานพนักงานขาย'); return }
     setSearching(true)
     try { await enqueueReport(async () => {
     const supabase = createClient()
@@ -133,7 +135,7 @@ export default function GeneralSaleCounselorReportPage() {
         const itemPerf = itemPerformanceValue(item.net_amount, ratio)
         for (const s of item.transaction_item_staff ?? []) {
           if (s.role !== 'sales') continue
-          if (s.staff_name !== fullName) continue
+          if (s.staff_name !== username) continue
           const value = Math.round(itemPerf * (Number(s.share_pct) / 100) * 100) / 100
           out.push({
             key: `${item.id}-${s.staff_name}-${s.agency_id ?? ''}`,
