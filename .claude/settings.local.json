@@ -67,7 +67,9 @@
       "Bash(python3 -c \"import sys,json; d=json.load\\(sys.stdin\\); [print\\(h\\) for h in d.get\\('hooks',{}\\).get\\('PreToolUse',[]\\) if 'gateguard' in str\\(h\\).lower\\(\\)]\")",
       "Read(//Users/burger/.gateguard/**)",
       "Bash(git --no-pager diff \"app/\\(frontend\\)/layout.tsx\")",
-      "Bash(git --no-pager diff \"app/\\(frontend\\)/frontend/customers/page.tsx\")"
+      "Bash(git --no-pager diff \"app/\\(frontend\\)/frontend/customers/page.tsx\")",
+      "mcp__cacf2f24-c418-4266-91b8-689c8140ac0d__list_deployments",
+      "mcp__plugin_ecc_playwright__browser_navigate"
     ]
   }
 }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 export const BACKEND_FEATURES = {
+  SUPER_ADMIN: 'backend_super_admin',
   REPORTS: 'backend_reports',
   REPORT_GENERAL: 'backend_report_general',
   REPORT_GENERAL_BRANCH_SALE: 'backend_report_general_branch_sale',
@@ -65,6 +66,7 @@ export const ALL_FEATURES: AnyFeature[] = [
 ]
 
 export const FEATURE_LABELS: Record<AnyFeature, string> = {
+  backend_super_admin: 'Super Admin',
   backend_reports: 'รายงาน',
   backend_report_general: 'General Report',
   backend_report_general_branch_sale: 'ยอดขายสาขา',
@@ -179,6 +181,11 @@ export const FEATURE_GROUPS: {
   section: 'backend' | 'frontend'
 }[] = [
   {
+    label: 'Super Admin',
+    features: ['backend_super_admin'],
+    section: 'backend',
+  },
+  {
     label: 'เมนู Backend',
     // top-level only — children rendered recursively via FEATURE_CHILDREN
     features: ['backend_reports', 'backend_branches', 'backend_approvals', 'backend_customer_management', 'backend_users', 'backend_sales_staff'],
@@ -206,10 +213,6 @@ export const FEATURE_GROUPS: {
   },
 ]
 
-/**
- * Load user permissions from DB.
- * Zero entries in user_permissions → super admin (all features granted).
- */
 export async function loadUserPermissions(
   supabase: SupabaseClient,
   userId: string,
@@ -220,12 +223,15 @@ export async function loadUserPermissions(
     .eq('user_id', userId)
 
   const rows = data ?? []
-  if (rows.length === 0) return new Set<AnyFeature>()
-
   const granted = new Set<AnyFeature>()
   for (const row of rows) {
     if (row.granted === true) granted.add(row.feature as AnyFeature)
   }
+
+  if (granted.has('backend_super_admin')) {
+    return new Set<AnyFeature>(ALL_FEATURES)
+  }
+
   return granted
 }
 

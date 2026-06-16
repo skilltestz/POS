@@ -473,7 +473,7 @@ function EditMemberModal({
     if (Object.keys(changes).length === 0) { onClose(); return }
 
     const { data: updated, error: updateErr } = await supabase
-      .from('members').update(updateData).eq('id', member.id).select().single()
+      .from('members').update(updateData as never).eq('id', member.id).select().single()
 
     if (updateErr) { setError(updateErr.message); setSaving(false); return }
 
@@ -840,31 +840,24 @@ function TransactionHistory({ member }: { member: Member }) {
 
   async function fetchPurchases() {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('transactions')
-      .select('id, contract_no, receipt_no, created_at, total, status, voided_at, void_reason, converted_at, convert_remark, transaction_items(display_name, sku_name, qty, unit)')
-      .eq('member_id', member.id)
-      .in('status', ['pending_approval', 'confirmed', 'void', 'converted'])
-      .or('receipt_no.not.is.null,status.eq.pending_approval')
-      .gte('created_at', from + 'T00:00:00+07:00')
-      .lte('created_at', to + 'T23:59:59+07:00')
-      .order('created_at', { ascending: false })
+    const { data, error } = await supabase.rpc('member_purchase_history', {
+      p_member_id: member.id,
+      p_from: from + 'T00:00:00+07:00',
+      p_to: to + 'T23:59:59+07:00',
+    })
     setLoading(false)
     if (error) return
-    setPurchases((data ?? []) as PurchaseRecord[])
+    setPurchases((data ?? []) as unknown as PurchaseRecord[])
   }
 
   async function fetchJobOrders() {
     setLoading(true)
     const [joRes, staffRes] = await Promise.all([
-      supabase
-        .from('job_orders')
-        .select('id, job_order_no, created_at, doctor_id, job_order_items(sku_name, qty_used, unit_value), job_order_therapists(therapist_id), job_order_item_tasks(staff_id, staff_role)')
-        .eq('member_id', member.id)
-        .in('status', ['confirmed', 'finish'])
-        .gte('created_at', from + 'T00:00:00+07:00')
-        .lte('created_at', to + 'T23:59:59+07:00')
-        .order('created_at', { ascending: false }),
+      supabase.rpc('member_joborder_history', {
+        p_member_id: member.id,
+        p_from: from + 'T00:00:00+07:00',
+        p_to: to + 'T23:59:59+07:00',
+      }),
       supabase.from('clinic_staff').select('id, name, role'),
     ])
     setLoading(false)
@@ -873,37 +866,35 @@ function TransactionHistory({ member }: { member: Member }) {
     const map: Record<string, string> = {}
     for (const s of staffRes.data ?? []) map[s.id] = s.name ?? s.id
     setStaffMap(map)
-    setJobOrders((joRes.data ?? []) as JobOrderRecord[])
+    setJobOrders((joRes.data ?? []) as unknown as JobOrderRecord[])
   }
 
   async function fetchOpds() {
     setLoading(true)
-    const { data, error } = await supabase
-      .from('opd_visits')
-      .select('id, opd_id, created_at, notes, status, void_reason, opd_visit_purposes(purpose), opd_visit_transactions(transaction_id), opd_visit_job_orders(job_order_id)')
-      .eq('member_id', member.id)
-      .gte('created_at', from + 'T00:00:00+07:00')
-      .lte('created_at', to + 'T23:59:59+07:00')
-      .order('created_at', { ascending: false })
+    const { data, error } = await supabase.rpc('member_opd_history', {
+      p_member_id: member.id,
+      p_from: from + 'T00:00:00+07:00',
+      p_to: to + 'T23:59:59+07:00',
+    })
     setLoading(false)
     if (error) return
-    setOpds((data ?? []) as OpdRecord[])
+    setOpds((data ?? []) as unknown as OpdRecord[])
   }
 
   async function fetchOpdDetail(opdId: string, txIds: string[], joIds: string[]) {
-    const [txRes, joRes] = await Promise.all([
-      txIds.length > 0
-        ? supabase.from('transactions').select('id, receipt_no, transaction_items(display_name, sku_name, qty, unit)').in('id', txIds)
-        : Promise.resolve({ data: [] as { id: string; receipt_no: string | null; transaction_items: { display_name: string | null; sku_name: string | null; qty: number | null; unit: string | null }[] }[] }),
-      joIds.length > 0
-        ? supabase.from('job_orders').select('id, job_order_no, job_order_items(sku_name, qty_used)').in('id', joIds)
-        : Promise.resolve({ data: [] as { id: string; job_order_no: string | null; job_order_items: { sku_name: string | null; qty_used: number | null }[] }[] }),
-    ])
-    const receipts = (txRes.data ?? []).map((t) => ({
+    const { data } = await supabase.rpc('member_opd_detail', {
+      p_tx_ids: txIds,
+      p_jo_ids: joIds,
+    })
+    const detail = (data ?? {}) as {
+      transactions?: { id: string; receipt_no: string | null; transaction_items: { display_name: string | null; sku_name: string | null; qty: number | null; unit: string | null }[] }[]
+      job_orders?: { id: string; job_order_no: string | null; job_order_items: { sku_name: string | null; qty_used: number | null }[] }[]
+    }
+    const receipts = (detail.transactions ?? []).map((t) => ({
       receipt_no: t.receipt_no,
       items: (t.transaction_items ?? []).map((i) => `${i.display_name ?? i.sku_name ?? ''} ×${i.qty ?? ''} ${i.unit ?? ''}`),
     }))
-    const jobOrderDetails = (joRes.data ?? []).map((j) => ({
+    const jobOrderDetails = (detail.job_orders ?? []).map((j) => ({
       job_order_no: j.job_order_no,
       services: (j.job_order_items ?? []).map((i) => `${i.sku_name ?? ''} ×${i.qty_used ?? ''}`),
     }))

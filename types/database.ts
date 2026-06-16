@@ -3572,6 +3572,22 @@ export type Database = {
         Returns: Json
       }
       generate_contract_no: { Args: never; Returns: string }
+      member_purchase_history: {
+        Args: { p_member_id: string; p_from: string; p_to: string }
+        Returns: Json
+      }
+      member_joborder_history: {
+        Args: { p_member_id: string; p_from: string; p_to: string }
+        Returns: Json
+      }
+      member_opd_history: {
+        Args: { p_member_id: string; p_from: string; p_to: string }
+        Returns: Json
+      }
+      member_opd_detail: {
+        Args: { p_tx_ids: string[]; p_jo_ids: string[] }
+        Returns: Json
+      }
       generate_invoice_no: { Args: never; Returns: string }
       generate_job_order_no: { Args: never; Returns: string }
       generate_receipt_no: { Args: never; Returns: string }

@@ -78,7 +78,7 @@ export default function UsersPage() {
       .eq('user_id', user.id)
 
     const rows: PermRow[] = data ?? []
-    setIsSuperAdmin(rows.length === 0)
+    setIsSuperAdmin(rows.some(r => r.feature === 'backend_super_admin' && r.granted === true))
 
     const map = {} as Record<AnyFeature, boolean>
     for (const f of ALL_FEATURES) map[f] = false
@@ -90,7 +90,21 @@ export default function UsersPage() {
     setUserPerms(map)
   }
 
+  const toggleSuperAdmin = () => {
+    const next = !isSuperAdmin
+    if (next) {
+      const map = {} as Record<AnyFeature, boolean>
+      for (const f of ALL_FEATURES) map[f] = true
+      setUserPerms(map)
+      setIsSuperAdmin(true)
+    } else {
+      setUserPerms(prev => ({ ...prev, backend_super_admin: false }))
+      setIsSuperAdmin(false)
+    }
+  }
+
   const togglePerm = (feature: AnyFeature) => {
+    if (feature === 'backend_super_admin') { toggleSuperAdmin(); return }
     if (isSuperAdmin) return
     const next = !userPerms[feature]
     const updates: Partial<Record<AnyFeature, boolean>> = { [feature]: next }
@@ -127,21 +141,22 @@ export default function UsersPage() {
     await supabase.from('user_permissions').upsert(upserts, { onConflict: 'user_id,feature' })
     setSaving(false)
     setSaveOk(true)
-    setIsSuperAdmin(false)
     setTimeout(() => setSaveOk(false), 2000)
   }
 
   const setAllPerms = (granted: boolean) => {
     const map = {} as Record<AnyFeature, boolean>
     for (const f of ALL_FEATURES) map[f] = granted
+    map['backend_super_admin'] = false
     setUserPerms(map)
     setIsSuperAdmin(false)
   }
 
   const setSectionPerms = (section: 'backend' | 'frontend', granted: boolean) => {
-    const features = section === 'backend'
+    const features = (section === 'backend'
       ? Object.values(BACKEND_FEATURES) as AnyFeature[]
       : Object.values(FRONTEND_FEATURES) as AnyFeature[]
+    ).filter(f => f !== 'backend_super_admin')
     setUserPerms(prev => {
       const next = { ...prev }
       for (const f of features) next[f] = granted
@@ -160,7 +175,9 @@ export default function UsersPage() {
   }
 
   const renderFeature = (feature: AnyFeature, depth = 0): React.ReactNode => {
+    const isSuperAdminFeature = feature === 'backend_super_admin'
     const checked = isSuperAdmin ? true : (userPerms[feature] ?? false)
+    const isDisabled = isSuperAdmin && !isSuperAdminFeature
     const subs = FEATURE_CHILDREN[feature]
     const hasChildren = subs && subs.length > 0
     const isExpanded = expandedFeatures.has(feature)
@@ -174,12 +191,12 @@ export default function UsersPage() {
             type="checkbox"
             checked={checked}
             onChange={() => togglePerm(feature)}
-            disabled={isSuperAdmin}
+            disabled={isDisabled}
             className="w-3.5 h-3.5 rounded text-indigo-600 border-gray-300 focus:ring-indigo-500 flex-shrink-0 cursor-pointer"
           />
           <span
-            onClick={() => togglePerm(feature)}
-            className={`flex-1 text-xs leading-tight cursor-pointer select-none ${checked ? 'font-semibold text-indigo-700' : 'text-gray-600'}`}
+            onClick={() => !isDisabled && togglePerm(feature)}
+            className={`flex-1 text-xs leading-tight select-none ${isDisabled ? 'text-gray-400 cursor-not-allowed' : 'cursor-pointer'} ${checked ? 'font-semibold text-indigo-700' : 'text-gray-600'}`}
           >
             {FEATURE_LABELS[feature]}
           </span>
@@ -312,7 +329,7 @@ export default function UsersPage() {
 
               {isSuperAdmin && (
                 <div className="mx-4 mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-700">
-                  <strong>Super Admin</strong> — ยังไม่มีการกำหนดสิทธิ์ ได้รับสิทธิ์ทั้งหมดอัตโนมัติ
+                  <strong>Super Admin</strong> — ได้รับสิทธิ์ทั้งหมดรวมถึงข้ามสาขา ปิด Super Admin เพื่อกำหนดสิทธิ์เอง
                 </div>
               )}
 
