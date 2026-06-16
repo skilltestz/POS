@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Security migration 06 — Batch F: branch-scoped SELECT (item 1c)
 -- Cross-branch read allowed for: super admin (zero-perm), backoffice report,
--- special report, customer management/convert (convert is cross-branch by design).
+-- special report, customer management/convert/void (cross-branch by design).
 -- Everyone else: own branch only (default_branch_id). Matches the product rule
 -- (General Report / Approval = own branch; Backoffice / Special = cross-branch).
 --
@@ -16,7 +16,8 @@ returns boolean language sql stable security definer set search_path = public as
   select public.app_is_super()
       or public.app_has_any(array[
            'backend_report_backoffice','backend_report_special',
-           'backend_customer_management','backend_customer_convert'
+           'backend_customer_management','backend_customer_convert',
+           'backend_customer_void'
          ])
       or b = public.app_branch();
 $$;

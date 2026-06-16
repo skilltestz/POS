@@ -141,8 +141,8 @@ export default function CustomerTxManager({ mode }: { mode: Mode }) {
         .is('source_transaction_id', null) // exclude CV (convert) records — not a real purchase
         .order('created_at', { ascending: false })
         .limit(500)
-      // Void is branch-scoped; Convert is cross-branch (course value follows the member)
-      if (isVoid && !isSuperAdmin && userBranchId) query = query.eq('branch_id', userBranchId)
+      // Void & Convert are both cross-branch: the course/deposit value follows the
+      // member, not the branch (RLS app_can_see_branch grants the carve-out perms).
       const { data } = await query
       const seen = new Set<string>()
       for (const r of (data ?? [])) {
@@ -174,9 +174,9 @@ export default function CustomerTxManager({ mode }: { mode: Mode }) {
       .is('source_transaction_id', null) // hide CV (convert) records
       .order('created_at', { ascending: false })
       .limit(100)
-    // Convert: only CC contracts (CP=complimentary not convertible) and cross-branch
+    // Convert: only CC contracts (CP=complimentary not convertible).
+    // Void & Convert are both cross-branch (value follows the member, gated by RLS).
     if (!isVoid) query = query.like('contract_no', 'CC%')
-    if (isVoid && !isSuperAdmin && userBranchId) query = query.eq('branch_id', userBranchId)
     const { data: txData } = await query
     const list = (txData ?? []) as TxRow[]
     setTxs(list)

@@ -150,25 +150,26 @@ Batch A+B+C apply เข้า prod DB แล้ว + แก้โค้ด API 
 
 **Deploy ก่อน:** `git add -A && git commit && push` → รอ Vercel deploy เสร็จ
 
-### 1. Flow การเงินหลัก (ต้องผ่านทั้งหมด — ใช้ admin client)
-- [ ] **POS save**: สร้างบิลใหม่ → บันทึกได้ (status `pending_approval`)
-- [ ] **Approve**: หน้า approvals กดอนุมัติ → ได้ invoice_no/receipt_no, wallet topup/deduct ถูก
-- [ ] **Reject**: กดปฏิเสธรายการ → status `cancelled`
-- [ ] **Void**: Customer Management → Void → สำเร็จ
-- [ ] **Convert**: Customer Management → Convert → สำเร็จ
-- [ ] **Edit date**: แก้วันทำรายการ → created_at เปลี่ยน + มี log
-- [ ] **Login**: logout/login ใหม่ → เข้าได้, last_login_at อัปเดต (ดู audit)
+### 1. Flow การเงินหลัก ✅ TESTED 2026-06-15
+- [x] **POS save**: สร้างบิล 016 (cancelled), 017 (confirmed) ✅
+- [x] **Approve**: 017 approved → invoice `IVBKK20260600011`, receipt `PIBKK20260600006`, wallet deduct 3,510 ✅
+- [x] **Reject**: 016 rejected by admin1234 → status `cancelled` ✅
+- [x] **Void**: 011 voided by admin1234 15:27 → wallet refund 130 ✅
+- [x] **Convert**: 003 converted by admin1234 → convert pool +100 ✅
+- [x] **Edit date**: 017 06-15→06-14 by admin1234, log round 1 ✅
+- [x] **Login**: admin1234 last_login 15:36 UTC (22:36 ไทย) ✅
 
 ### 2. Job Order / OPD (ใช้สิทธิ์ frontend_job_order)
-- [ ] สร้าง JO ใหม่ (user ที่มีสิทธิ์ frontend_job_order) → สำเร็จ + ตัด service balance
-- [ ] เปิด/complete JO + commission → บันทึก task ได้
-- [ ] OPD: สร้าง visit + แนบ JO/transaction → ทำงานปกติ
+- [x] สร้าง JO ใหม่ (user ที่มีสิทธิ์ frontend_job_order) → สำเร็จ + ตัด service balance
+- [x] เปิด/complete JO + commission → บันทึก task ได้ (JOHQ20260600005) ✅ TESTED 2026-06-16
+- [x] OPD: สร้าง visit + แนบ JO/transaction → ทำงานปกติ ✅ verified DB 2026-06-16
 
 ### 3. จัดการ User / สิทธิ์ (ใช้สิทธิ์ backend_users / backend_sales_staff)
-- [ ] หน้า Users: สร้าง user ใหม่ → สำเร็จ (admin client bootstrap)
-- [ ] ตั้ง/แก้ permission ของ user → บันทึกได้ (ต้องมีสิทธิ์ `backend_users`)
-- [ ] แก้โปรไฟล์ user (ชื่อ/สาขา/active) → บันทึก + มี change log
-- [ ] Role / Dashboard override → บันทึกได้
+- [x] หน้า Users: สร้าง user ใหม่ → สำเร็จ (celined1, irene1) ✅ TESTED 2026-06-16
+- [x] ตั้ง/แก้ permission ของ user → บันทึกได้ 49 perms each ✅ verified DB
+- [x] แก้โปรไฟล์ user (ชื่อ/สาขา/active) → บันทึก + มี change log ✅ verified DB
+- [x] Role / Dashboard override → บันทึกได้ ✅ TESTED 2026-06-16
+- [x] Privilege escalation blocked → RLS policy `app_has('backend_users')` on ALL writes ✅ verified DB
 
 ### 3.5 Config/Master + Customer (Batch D/E — ใช้สิทธิ์ backend/frontend ตรงตาราง)
 - [ ] SKU: เพิ่ม/แก้ SKU + category/group/type/unit (ผู้มีสิทธิ์ `backend_sku_*`) → บันทึกได้
@@ -181,14 +182,14 @@ Batch A+B+C apply เข้า prod DB แล้ว + แก้โค้ด API 
 ### 3.6 Branch scoping (Batch F — read ข้ามสาขา)
 - [ ] user สาขา A (มีแค่ General Report / Approval / POS) → เห็น transaction/JO/OPD **แค่สาขา A** (เลือกสาขาอื่นใน report = ว่าง ถูกต้อง)
 - [ ] user มี **Backoffice Report** หรือ **Special Report** → เห็น report **ทุกสาขา** ✅
-- [ ] **Convert** (customer_convert) → เปิดหน้า convert เห็น transaction/course ของ member ข้ามสาขาได้ ✅
+- [x] **Convert + Void** → cross-branch ✅ FIXED 2026-06-16 (deployed `app_can_see_branch` โดน overwrite เหลือ own-branch → คืน carve-out + เพิ่ม `backend_customer_void`; ลบ branch filter ใน CustomerTxManager + void/route.ts)
 - [ ] **Approve/Reject** สาขาตัวเอง → ปกติ · super admin (zero-perm) → เห็นทุกสาขา
 - [ ] POS: ค้นหา member (member-picker) → ยังเจอ member ทุกสาขา (members เปิดไว้) ✅
 
-### 4. ทดสอบความปลอดภัย (ต้อง "ทำไม่ได้")
-- [ ] **anon RPC**: เรียก `POST {SUPABASE_URL}/rest/v1/rpc/rpc_wallet_topup` ด้วย anon key เปล่า → ต้องได้ **403/permission denied** (เดิมทำได้)
-- [ ] **Privilege escalation**: user ธรรมดา (ไม่มี backend_users) ลอง upsert `user_permissions` ของตัวเองตรงผ่าน supabase client → ต้องถูก **RLS block**
-- [ ] **Direct financial write**: user ลอง `update transactions` ตรงผ่าน anon-key client → ต้องถูก block
+### 4. ทดสอบความปลอดภัย (ต้อง "ทำไม่ได้") ✅ TESTED 2026-06-16
+- [x] **anon RPC**: `has_function_privilege('anon', ...)` = false ทุกตัว (wallet_topup/deduct/void/convert: anon=f, auth=f, service_role only) ✅
+- [x] **Privilege escalation**: user `pinkgalaxy` (ไม่มี backend_users) insert `user_permissions` ตัวเอง → `new row violates row-level security policy` ✅ BLOCKED
+- [x] **Direct financial write**: user ธรรมดา `update transactions` → rows=0 (RLS USING filter) ✅ BLOCKED
 
 ### ถ้าพบ error "row violates row-level security" หลัง deploy
 = ยังมี client/API ที่เขียนตารางนั้นด้วย authenticated client ที่ตกหล่น → แจ้ง path/ตาราง จะ (ก) ย้าย write นั้นไป admin client หรือ (ข) เพิ่ม write policy ตามสิทธิ์ที่เหมาะสม

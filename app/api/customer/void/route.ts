@@ -28,13 +28,8 @@ export async function POST(request: NextRequest) {
 
   if (txErr || !tx) return NextResponse.json({ error: 'ไม่พบรายการ' }, { status: 404 })
 
-  // Branch isolation: non-super-admin can only void transactions from their own branch
-  if (!auth.isSuperAdmin) {
-    if (!auth.defaultBranchId) return NextResponse.json({ error: 'ผู้ใช้ไม่ได้กำหนดสาขา' }, { status: 403 })
-    if (tx.branch_id !== auth.defaultBranchId) {
-      return NextResponse.json({ error: 'ไม่มีสิทธิ์ Void รายการของสาขานี้' }, { status: 403 })
-    }
-  }
+  // Void is cross-branch by design: the deposit/course value belongs to the member,
+  // not a branch, so any user with CUSTOMER_VOID may void it regardless of branch.
 
   const admin = createAdminClient()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
