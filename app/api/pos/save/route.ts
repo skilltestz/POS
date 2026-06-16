@@ -1,18 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient as createServerClient } from '@/lib/supabase-server'
-import { createClient } from '@supabase/supabase-js'
-
-function createAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
-  if (!serviceKey) throw new Error('SUPABASE_SERVICE_ROLE_KEY not configured')
-  return createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } })
-}
+import { requireCustomerOp, createAdminClient } from '@/lib/customer-op-auth'
+import { FRONTEND_FEATURES } from '@/lib/permissions'
 
 export async function POST(req: NextRequest) {
-  const supabase = await createServerClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const auth = await requireCustomerOp(FRONTEND_FEATURES.POS)
+  if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await req.json()
   const { idempotency_key, branch_code, is_complimentary, header, items, branches, consult, payments } = body

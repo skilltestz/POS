@@ -45,20 +45,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true })
   }
 
-  // action 'check' (default): block if recent failures from this account OR IP exceed the limit
-  const { count, error } = await admin
-    .from('user_login_logs')
-    .select('id', { count: 'exact', head: true })
-    .eq('success', false)
-    .gte('created_at', sinceIso)
-    .or(`email.eq.${email},ip_address.eq.${ip}`)
+  // action 'check' (default): block if recent failures from this account OR IP exceed the limit.
+  // Use two separate .eq() queries instead of .or() string concat to prevent filter injection
+  // via crafted username/IP containing PostgREST filter metacharacters (`,` `)` `*`).
+  const [{ count: emailCount, error: e1 }, { count: ipCount, error: e2 }] = await Promise.all([
+    admin.from('user_login_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('success', false)
+      .gte('created_at', sinceIso)
+      .eq('email', email),
+    admin.from('user_login_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('success', false)
+      .gte('created_at', sinceIso)
+      .eq('ip_address', ip),
+  ])
 
-  if (error) {
+  if (e1 || e2) {
     // Fail open on counting errors — never lock out the whole login on an infra hiccup
     return NextResponse.json({ ok: true })
   }
 
-  if ((count ?? 0) >= MAX_FAILED) {
+  if ((emailCount ?? 0) >= MAX_FAILED || (ipCount ?? 0) >= MAX_FAILED) {
     return NextResponse.json(
       { error: `พยายามเข้าสู่ระบบผิดเกินกำหนด กรุณารอ ${WINDOW_MINUTES} นาทีแล้วลองใหม่` },
       { status: 429 },
