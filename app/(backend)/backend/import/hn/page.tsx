@@ -190,7 +190,7 @@ export default function ImportHnPage() {
       const emailRaw = row['Email']?.trim() ?? ''
       const email = emailRaw.includes('@') ? emailRaw : null
 
-      const { error } = await supabase.from('members').insert({
+      const { error } = await (supabase as any).from('members').insert({
         member_code: memberCode,
         branch_id: branch.id,
         nationality_type: row['ประเภท']?.trim().toLowerCase() as 'thai' | 'foreign',
@@ -215,8 +215,8 @@ export default function ImportHnPage() {
         address_amphoe: row['อำเภอ']?.trim() || null,
         address_province: row['จังหวัด']?.trim() || null,
         address_zip: row['รหัสไปรษณีย์']?.trim() || null,
-        medical_conditions: parseTags(row['โรคประจำตัว'] ?? ''),
-        allergies: parseTags(row['แพ้ยา/อาหาร'] ?? ''),
+        medical_conditions: parseTags(row['โรคประจำตัว'] ?? '').join(', ') || null,
+        allergies: parseTags(row['แพ้ยา/อาหาร'] ?? '').join(', ') || null,
       })
 
       if (error) {

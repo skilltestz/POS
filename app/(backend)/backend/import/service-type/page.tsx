@@ -16,9 +16,9 @@ import { parseDateTimeImport } from '@/lib/import-helpers'
 import { downloadExcelMultiSheet, parseExcelRaw } from '@/lib/excel'
 
 // ---- types ----
-interface CatRow { id: string; name: string; unique_code: string }
-interface GrpRow { id: string; name: string; category_id: string; unique_code: string }
-interface TypRow { id: string; name: string; group_id: string; unique_code: string; kind: string }
+interface CatRow { id: string; name: string; unique_code: string | null }
+interface GrpRow { id: string; name: string; category_id: string; unique_code: string | null }
+interface TypRow { id: string; name: string; group_id: string; unique_code: string | null; kind: string }
 
 interface ParsedRow {
   category: string
@@ -462,7 +462,7 @@ export default function ImportServiceTypePage() {
       }
 
       const internalId = await generateSkuInternalId(supabase, KIND)
-      const { error: skuErr } = await supabase.from('skus').insert({
+      const { error: skuErr } = await (supabase as any).from('skus').insert({
         service_id: row.serviceId.toUpperCase(),
         barcode_id: row.barcodeId || null,
         sku_kind: kindDb,

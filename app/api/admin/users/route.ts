@@ -185,7 +185,7 @@ export async function PATCH(request: NextRequest) {
     logEntries.push({ field_name: 'is_active', old_value: String(current?.is_active), new_value: String(is_active) })
   }
 
-  const tasks: Promise<unknown>[] = []
+  const tasks: PromiseLike<unknown>[] = []
 
   if (Object.keys(profileUpdates).length > 0) {
     tasks.push(admin.from('users').update(profileUpdates).eq('id', id))

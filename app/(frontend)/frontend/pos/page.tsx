@@ -267,14 +267,31 @@ export default function PosPage() {
   }, [])
 
   // Fetch live wallet balance via API (service role bypasses RLS)
-  // showPayModal in deps ensures we get fresh balance after an approval
-  useEffect(() => {
-    if (!selectedMember) { setWalletBalances(null); return }
-    fetch(`/api/wallet/balance?member_id=${selectedMember.id}`)
+  const refetchWalletBalance = useCallback((memberId: string) => {
+    fetch(`/api/wallet/balance?member_id=${memberId}`)
       .then(r => r.json())
       .then(d => setWalletBalances({ deposit: d.deposit ?? 0, convert: d.convert ?? 0 }))
       .catch(() => setWalletBalances({ deposit: 0, convert: 0 }))
-  }, [selectedMember, showPayModal])
+  }, [])
+
+  // showPayModal in deps ensures we get fresh balance after an approval
+  useEffect(() => {
+    if (!selectedMember) { setWalletBalances(null); return }
+    refetchWalletBalance(selectedMember.id)
+  }, [selectedMember, showPayModal, refetchWalletBalance])
+
+  // Realtime: another cashier spending the same member's wallet must reflect here,
+  // so the balance guard at checkout stays accurate. Subscribe to just this member's wallet row.
+  useEffect(() => {
+    if (!selectedMember) return
+    const sb = createClient()
+    const memberId = selectedMember.id
+    const channel = sb
+      .channel(`pos-wallet-${memberId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'deposit_wallets', filter: `member_id=eq.${memberId}` }, () => refetchWalletBalance(memberId))
+      .subscribe()
+    return () => { sb.removeChannel(channel) }
+  }, [selectedMember, refetchWalletBalance])
 
   // SKU browser filters
   const handleKindFilter = (k: KindFilter) => {
@@ -879,7 +896,7 @@ export default function PosPage() {
             {priceModalError && <p className="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{priceModalError}</p>}
             <div className="flex gap-2 pt-1">
               <button onClick={() => { setPriceModal(null); setPriceModalError('') }} className="flex-1 rounded-xl border border-gray-300 py-2.5 text-sm text-gray-600 hover:bg-gray-50">ยกเลิก</button>
-              <button onClick={handlePriceModalConfirm} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">{priceModal.editingSkuId ? 'บันทึก' : 'เพิ่มในตะกร้า'}</button>
+              <button onClick={handlePriceModalConfirm} className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white hover:bg-indigo-700">{priceModal.editingLineId ? 'บันทึก' : 'เพิ่มในตะกร้า'}</button>
             </div>
           </div>
         </div>

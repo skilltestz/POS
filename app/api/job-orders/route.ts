@@ -21,32 +21,25 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const status = searchParams.get('status') ?? 'pending'
   const memberId = searchParams.get('member_id')
+  const branchId = searchParams.get('branch_id')
 
   let query = supabase
     .from('job_orders')
     .select(`
       id, job_order_no, status, notes, created_at, confirmed_at, doctor_id,
       member_id,
-      members(first_name, last_name, nickname, member_code, phone),
+      members(first_name, last_name, nickname, member_code),
       branches(name, code),
-      job_order_items(
-        id, qty_used,
-        service_balance(sku_id, unit_value, bundle_id,
-          skus(name, display_name, unit)
-        )
-      ),
-      job_order_therapists(
-        therapist_id
-      ),
-      job_order_doctors(
-        staff_id
-      )
+      job_order_items(id, qty_used),
+      job_order_therapists(therapist_id),
+      job_order_doctors(staff_id)
     `)
     .eq('status', status)
     .order('created_at', { ascending: false })
     .limit(200)
 
   if (memberId) query = query.eq('member_id', memberId)
+  if (branchId) query = query.eq('branch_id', branchId)
 
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })

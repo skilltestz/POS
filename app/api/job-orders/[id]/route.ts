@@ -38,6 +38,40 @@ type CategoryRate = {
   df_unit: string
 }
 
+// GET — fetch single job order with full nested data (for detail popup)
+export async function GET(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const caller = await requireFrontend()
+  if (!caller) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { id } = await params
+  const supabase = await createServerClient()
+
+  const { data, error } = await supabase
+    .from('job_orders')
+    .select(`
+      id, job_order_no, status, notes, created_at, confirmed_at, doctor_id,
+      member_id,
+      members(first_name, last_name, nickname, member_code),
+      branches(name, code),
+      job_order_items(
+        id, qty_used,
+        service_balance(sku_id, unit_value, bundle_id,
+          skus(name, display_name, unit)
+        )
+      ),
+      job_order_therapists(therapist_id),
+      job_order_doctors(staff_id)
+    `)
+    .eq('id', id)
+    .single()
+
+  if (error || !data) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  return NextResponse.json({ order: data })
+}
+
 // PATCH — confirm or cancel a job order
 export async function PATCH(
   request: NextRequest,
@@ -109,75 +143,79 @@ export async function PATCH(
       return NextResponse.json({ error: 'Job order already processed' }, { status: 409 })
     }
 
-    for (const item of joData.job_order_items) {
-      await supabase.rpc('rpc_service_balance_qty_update', {
+    // Parallel RPC calls — each operates on a distinct service_balance_id row,
+    // and the DB function uses atomic GREATEST(0, qty+delta), so concurrent calls are safe
+    await Promise.all(joData.job_order_items.map(item =>
+      supabase.rpc('rpc_service_balance_qty_update', {
         p_service_balance_id: item.service_balance_id,
         p_qty_used_delta: 0,
         p_qty_locked_delta: -item.qty_used,
       })
-    }
+    ))
     return NextResponse.json({ success: true })
   }
 
   // action === 'confirm'
 
-  // Build doctor auto-DF entries (snapshot rates at confirm time, multi-doctor)
-  const doctorEntries: CommissionEntry[] = []
-  // Prefer job_order_doctors junction; fall back to legacy doctor_id for old JOs
+  // Build doctor auto-DF entries in parallel across doctors
+  // (within each doctor: clinic_staff → optional catRates must stay sequential)
   const doctorStaffIds = joData.job_order_doctors?.length > 0
     ? joData.job_order_doctors.map(d => d.staff_id)
     : joData.doctor_id ? [joData.doctor_id] : []
 
-  for (const [doctorPosition, doctorStaffId] of doctorStaffIds.entries()) {
-    const { data: doctorRaw } = await supabase
-      .from('clinic_staff')
-      .select('doctor_group_id, doctor_groups(id, mode, df_pct, df_unit, consult_pct, consult_unit)')
-      .eq('id', doctorStaffId)
-      .single()
+  const doctorEntriesNested = await Promise.all(
+    doctorStaffIds.map(async (doctorStaffId, doctorPosition) => {
+      const { data: doctorRaw } = await supabase
+        .from('clinic_staff')
+        .select('doctor_group_id, doctor_groups(id, mode, df_pct, df_unit, consult_pct, consult_unit)')
+        .eq('id', doctorStaffId)
+        .single()
 
-    const group = doctorRaw
-      ? (doctorRaw.doctor_groups as unknown as DoctorGroup | null)
-      : null
+      const group = doctorRaw
+        ? (doctorRaw.doctor_groups as unknown as DoctorGroup | null)
+        : null
 
-    const catRateMap = new Map<string, CategoryRate>()
-    if (group?.mode === 'by_category') {
-      const { data: catRates } = await supabase
-        .from('doctor_group_category_rates')
-        .select('category_id, df_value, df_unit')
-        .eq('doctor_group_id', group.id)
-      for (const r of catRates ?? []) {
-        catRateMap.set(r.category_id, r as CategoryRate)
-      }
-    }
-
-    for (const item of joData.job_order_items) {
-      const categoryId = item.service_balance?.skus?.category_id ?? null
-      let dfAmount = 0
-      let dfUnit = 'baht'
-      if (group) {
-        if (group.mode === 'by_category' && categoryId) {
-          const rate = catRateMap.get(categoryId)
-          dfAmount = rate?.df_value ?? group.df_pct
-          dfUnit   = rate?.df_unit  ?? group.df_unit
-        } else {
-          dfAmount = group.df_pct
-          dfUnit   = group.df_unit
+      const catRateMap = new Map<string, CategoryRate>()
+      if (group?.mode === 'by_category') {
+        const { data: catRates } = await supabase
+          .from('doctor_group_category_rates')
+          .select('category_id, df_value, df_unit')
+          .eq('doctor_group_id', group.id)
+        for (const r of catRates ?? []) {
+          catRateMap.set(r.category_id, r as CategoryRate)
         }
       }
-      // Normalize unit: doctor_groups uses 'pct'/'baht'; constraint allows 'percent'/'baht'
-      const normalizedUnit = dfUnit === 'pct' ? 'percent' : dfUnit
-      doctorEntries.push({
-        item_id: item.id,
-        staff_id: doctorStaffId,
-        staff_role: 'doctor',
-        task_id: null,
-        task_amount: dfAmount,
-        task_unit: normalizedUnit,
-        commission_mode: null,
-        position: doctorPosition + 1,
+
+      return joData.job_order_items.map(item => {
+        const categoryId = item.service_balance?.skus?.category_id ?? null
+        let dfAmount = 0
+        let dfUnit = 'baht'
+        if (group) {
+          if (group.mode === 'by_category' && categoryId) {
+            const rate = catRateMap.get(categoryId)
+            dfAmount = rate?.df_value ?? group.df_pct
+            dfUnit   = rate?.df_unit  ?? group.df_unit
+          } else {
+            dfAmount = group.df_pct
+            dfUnit   = group.df_unit
+          }
+        }
+        // Normalize unit: doctor_groups uses 'pct'/'baht'; constraint allows 'percent'/'baht'
+        const normalizedUnit = dfUnit === 'pct' ? 'percent' : dfUnit
+        return {
+          item_id: item.id,
+          staff_id: doctorStaffId,
+          staff_role: 'doctor' as const,
+          task_id: null,
+          task_amount: dfAmount,
+          task_unit: normalizedUnit,
+          commission_mode: null,
+          position: doctorPosition + 1,
+        } satisfies CommissionEntry
       })
-    }
-  }
+    })
+  )
+  const doctorEntries = doctorEntriesNested.flat()
 
   // Therapist entries come from user selection (CommissionModal)
   const therapistEntries = (commissions as CommissionEntry[] ?? []).filter(c => c.staff_id)
@@ -209,14 +247,16 @@ export async function PATCH(
     return NextResponse.json({ error: 'Job order already processed' }, { status: 409 })
   }
 
-  // Atomic qty update via RPC: GREATEST(0, qty+delta) — avoids read-modify-write race
-  for (const item of joData.job_order_items) {
-    await supabase.rpc('rpc_service_balance_qty_update', {
+  // Parallel qty updates via RPC: GREATEST(0, qty+delta) — avoids read-modify-write race.
+  // Concurrent calls are safe: each targets a distinct service_balance_id row,
+  // and status was already atomically claimed above so only one request reaches here.
+  await Promise.all(joData.job_order_items.map(item =>
+    supabase.rpc('rpc_service_balance_qty_update', {
       p_service_balance_id: item.service_balance_id,
       p_qty_used_delta: item.qty_used,
       p_qty_locked_delta: -item.qty_used,
     })
-  }
+  ))
 
   if (commissionRows.length > 0) {
     const { error: taskErr } = await supabase.from('job_order_item_tasks').insert(commissionRows)

@@ -1,11 +1,11 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase-browser'
 import { useRouter, usePathname } from 'next/navigation'
 import { Menu, X, Users, ShoppingCart, FileText, LogOut, LayoutGrid, UserCircle, ClipboardPlus } from 'lucide-react'
-import { BranchProvider } from '@/lib/branch-context'
+import { BranchProvider, useBranch } from '@/lib/branch-context'
 import { loadUserPermissions, can, canAccessBackend, FRONTEND_FEATURES, type AnyFeature } from '@/lib/permissions'
 
 const PROTECTED_PATHS: [string, AnyFeature][] = [
@@ -24,30 +24,62 @@ function FrontendLayoutInner({ children }: { children: React.ReactNode }) {
   const [pendingJoCount, setPendingJoCount] = useState(0)
   const router = useRouter()
   const pathname = usePathname()
+  const { selectedBranchId } = useBranch()
 
-  const refreshPendingJoCount = () => {
-    fetch('/api/job-orders?status=pending')
-      .then(r => r.ok ? r.json() : { orders: [] })
-      .then(({ orders }) => {
-        const now = Date.now()
-        const active = (orders as { created_at: string }[]).filter(
-          o => now - new Date(o.created_at).getTime() <= 24 * 60 * 60 * 1000
-        )
-        setPendingJoCount(active.length)
-      })
-      .catch(() => {/* ignore */})
-  }
+  const fetchPendingCount = useCallback((branchId: string, signal: AbortSignal) => {
+    const url = branchId
+      ? `/api/job-orders/count?branch_id=${branchId}`
+      : '/api/job-orders/count'
+    fetch(url, { signal })
+      .then(r => r.ok ? r.json() : { count: 0 })
+      .then(({ count }) => { if (!signal.aborted) setPendingJoCount(count ?? 0) })
+      .catch(() => {/* ignore aborts and network errors */})
+  }, [])
 
+  // Re-fetch whenever branch changes — clear immediately so stale badge never lingers
   useEffect(() => {
-    refreshPendingJoCount()
-    const interval = setInterval(refreshPendingJoCount, 60_000)
-    return () => clearInterval(interval)
-  }, []) // eslint-disable-line
+    setPendingJoCount(0)
+    if (!selectedBranchId) return
+    const ctrl = new AbortController()
+    fetchPendingCount(selectedBranchId, ctrl.signal)
+    // Fallback poll — realtime handles immediate updates; this catches missed events
+    const interval = setInterval(() => fetchPendingCount(selectedBranchId, ctrl.signal), 60_000)
+    return () => { ctrl.abort(); clearInterval(interval) }
+  }, [selectedBranchId, fetchPendingCount])
+
+  // Realtime: re-count on any job_orders INSERT or UPDATE (status change)
+  // Each event aborts the previous in-flight fetch to avoid race conditions
+  useEffect(() => {
+    if (!selectedBranchId) return
+    const supabase = createClient()
+    let currentCtrl: AbortController | null = null
+
+    const refresh = () => {
+      currentCtrl?.abort()
+      currentCtrl = new AbortController()
+      fetchPendingCount(selectedBranchId, currentCtrl.signal)
+    }
+
+    const channel = supabase
+      .channel(`jo-badge-${selectedBranchId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'job_orders' }, refresh)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'job_orders' }, refresh)
+      .subscribe()
+
+    return () => {
+      currentCtrl?.abort()
+      supabase.removeChannel(channel)
+    }
+  }, [selectedBranchId, fetchPendingCount])
 
   useEffect(() => {
     // Refresh count whenever navigating away from job-orders (confirm/cancel may have changed it)
-    if (!pathname.startsWith('/frontend/job-orders')) refreshPendingJoCount()
-  }, [pathname]) // eslint-disable-line
+    if (!pathname.startsWith('/frontend/job-orders') && selectedBranchId) {
+      const ctrl = new AbortController()
+      fetchPendingCount(selectedBranchId, ctrl.signal)
+      return () => ctrl.abort()
+    }
+  }, [pathname, selectedBranchId, fetchPendingCount])
 
   useEffect(() => {
     let cancelled = false

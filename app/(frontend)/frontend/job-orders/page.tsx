@@ -25,24 +25,34 @@ type ServiceRow = {
 
 type ClinicStaff = { id: string; name: string; role: string }
 
+// Slim: used in list (no service_balance — avoids heavy join on list query)
 type JobOrderItem = {
-  id: string; qty_used: number
+  id: string
+  qty_used: number
+}
+
+// Full: used in detail popup and CommissionModal
+type JobOrderItemFull = {
+  id: string
+  qty_used: number
   service_balance: {
     sku_id: string; unit_value: number; bundle_id: string | null
     skus: { name: string; display_name: string | null; unit: string | null } | null
   } | null
 }
 
-type JobOrder = {
+type JobOrderBase = {
   id: string; job_order_no: string; status: string
   created_at: string; confirmed_at: string | null
   doctor_id: string | null; member_id: string; notes: string | null
   members: { first_name: string; last_name: string; nickname: string | null; member_code: string } | null
   branches: { name: string; code: string } | null
-  job_order_items: JobOrderItem[]
   job_order_therapists: { therapist_id: string }[]
   job_order_doctors: { staff_id: string }[]
 }
+
+type JobOrder = JobOrderBase & { job_order_items: JobOrderItem[] }
+type JobOrderFull = JobOrderBase & { job_order_items: JobOrderItemFull[] }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -190,8 +200,8 @@ function ServiceGroup({ rows, selected, onToggle, onQtyChange }: {
 
 // ─── JO card in pending list ──────────────────────────────────────────────────
 
-function JOCard({ jo, staffMap, expired, onClick }: {
-  jo: JobOrder; staffMap: Record<string, string>; expired?: boolean; onClick: () => void
+function JOCard({ jo, staffMap, expired, loading, onClick }: {
+  jo: JobOrder; staffMap: Record<string, string>; expired?: boolean; loading?: boolean; onClick: () => void
 }) {
   const m = jo.members
   const memberName = m ? `${m.first_name} ${m.last_name}${m.nickname ? ` (${m.nickname})` : ''}` : '—'
@@ -199,7 +209,15 @@ function JOCard({ jo, staffMap, expired, onClick }: {
   const doctorName = jo.doctor_id ? (staffMap[jo.doctor_id] ?? '') : null
 
   return (
-    <button onClick={onClick} className={`w-full text-left bg-white rounded-2xl border p-4 hover:shadow-sm transition-shadow flex items-center gap-3 ${expired ? 'opacity-60 border-gray-100' : 'border-gray-200'}`}>
+    <button onClick={onClick} disabled={loading} className={`relative w-full text-left bg-white rounded-2xl border p-4 hover:shadow-sm transition-shadow flex items-center gap-3 ${expired ? 'opacity-60 border-gray-100' : 'border-gray-200'} ${loading ? 'cursor-wait' : ''}`}>
+      {loading && (
+        <div className="absolute inset-0 rounded-2xl bg-white/70 flex items-center justify-center z-10">
+          <svg className="animate-spin w-4 h-4 text-violet-600" fill="none" viewBox="0 0 24 24">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+          </svg>
+        </div>
+      )}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1 flex-wrap">
           <span className="font-mono text-xs font-bold text-violet-600">{jo.job_order_no}</span>
@@ -254,7 +272,8 @@ function JobOrdersPageInner() {
   const [staffMap, setStaffMap] = useState<Record<string, string>>({})
 
   // Detail popup
-  const [detailJO, setDetailJO] = useState<JobOrder | null>(null)
+  const [detailJO, setDetailJO] = useState<JobOrderFull | null>(null)
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null)
   const [confirmMode, setConfirmMode] = useState<'idle' | 'cancel'>('idle')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [acting, setActing] = useState(false)
@@ -348,6 +367,24 @@ function JobOrdersPageInner() {
     loadServiceBalance(m.id)
   }
 
+  const openDetail = (joId: string) => {
+    // Guard: don't re-fetch if already loading this ID or if it's already open
+    if (detailLoadingId === joId) return
+    setDetailLoadingId(joId)
+    setDetailJO(null)
+    setConfirmMode('idle')
+    fetch(`/api/job-orders/${joId}`)
+      .then(r => r.ok ? r.json() : Promise.reject(r.statusText))
+      .then(({ order }) => {
+        // Only set if user hasn't navigated away (detailLoadingId still matches)
+        setDetailLoadingId(prev => {
+          if (prev === joId) setDetailJO(order as JobOrderFull)
+          return prev === joId ? null : prev
+        })
+      })
+      .catch(() => setDetailLoadingId(null))
+  }
+
   const clearMember = () => {
     setSelectedMember(null)
     setServiceRows([])
@@ -416,7 +453,9 @@ function JobOrdersPageInner() {
 
   const loadPending = async () => {
     setLoadingPending(true)
-    const res = await fetch('/api/job-orders?status=pending')
+    const params = new URLSearchParams({ status: 'pending' })
+    if (selectedBranchId) params.set('branch_id', selectedBranchId)
+    const res = await fetch(`/api/job-orders?${params}`)
     const data = await res.json()
     setPendingJOs(data.orders ?? [])
     setLoadingPending(false)
@@ -424,7 +463,7 @@ function JobOrdersPageInner() {
 
   useEffect(() => {
     if (mainTab === 'pending') loadPending()
-  }, [mainTab]) // eslint-disable-line
+  }, [mainTab, selectedBranchId]) // eslint-disable-line
 
   const activePending = pendingJOs.filter(jo => !isExpired(jo.created_at))
   const expiredPending = pendingJOs.filter(jo => isExpired(jo.created_at))
@@ -441,6 +480,7 @@ function JobOrdersPageInner() {
       })
       if (res.ok) {
         setDetailJO(null)
+        setDetailLoadingId(null)
         setConfirmMode('idle')
         setConfirmOpen(false)
         loadPending()
@@ -467,6 +507,7 @@ function JobOrdersPageInner() {
       })
       if (res.ok) {
         setDetailJO(null)
+        setDetailLoadingId(null)
         setConfirmMode('idle')
         loadPending()
       } else {
@@ -663,7 +704,7 @@ function JobOrdersPageInner() {
             </div>
           ) : (
             <>
-              {activePending.map(jo => <JOCard key={jo.id} jo={jo} staffMap={staffMap} onClick={() => { setDetailJO(jo); setConfirmMode('idle') }} />)}
+              {activePending.map(jo => <JOCard key={jo.id} jo={jo} staffMap={staffMap} loading={detailLoadingId === jo.id} onClick={() => openDetail(jo.id)} />)}
               {expiredPending.length > 0 && (
                 <div>
                   <button onClick={() => setShowExpired(v => !v)}
@@ -673,7 +714,7 @@ function JobOrdersPageInner() {
                     <ChevronRight size={12} className={`transition-transform ${showExpired ? 'rotate-90' : ''}`} />
                   </button>
                   {showExpired && expiredPending.map(jo => (
-                    <JOCard key={jo.id} jo={jo} staffMap={staffMap} expired onClick={() => { setDetailJO(jo); setConfirmMode('idle') }} />
+                    <JOCard key={jo.id} jo={jo} staffMap={staffMap} expired loading={detailLoadingId === jo.id} onClick={() => openDetail(jo.id)} />
                   ))}
                 </div>
               )}
@@ -705,7 +746,7 @@ function JobOrdersPageInner() {
                 <p className="font-mono text-sm font-bold text-violet-600">{detailJO.job_order_no}</p>
                 <p className="text-xs text-gray-500">{fmtDate(detailJO.created_at)} • {timeAgo(detailJO.created_at)} ที่ผ่านมา</p>
               </div>
-              <button onClick={() => { setDetailJO(null); setConfirmMode('idle') }} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
+              <button onClick={() => { setDetailJO(null); setDetailLoadingId(null); setConfirmMode('idle') }} className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
             </div>
 
             <div className="overflow-y-auto flex-1 px-5 py-4 space-y-4">
