@@ -59,6 +59,7 @@ function LoginForm() {
       }
 
       await fetch('/api/auth/log-login', { method: 'POST' })
+      localStorage.removeItem('longme_branch')
       window.location.href = '/select-portal'
     } catch {
       setError('เกิดข้อผิดพลาด กรุณาลองใหม่')

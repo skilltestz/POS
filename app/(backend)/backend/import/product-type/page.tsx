@@ -15,9 +15,9 @@ import {
 import { parseDateTimeImport } from '@/lib/import-helpers'
 import { downloadExcelMultiSheet, parseExcelRaw } from '@/lib/excel'
 
-interface CatRow { id: string; name: string; unique_code: string }
-interface GrpRow { id: string; name: string; category_id: string; unique_code: string }
-interface TypRow { id: string; name: string; group_id: string; unique_code: string; kind: string }
+interface CatRow { id: string; name: string; unique_code: string | null }
+interface GrpRow { id: string; name: string; category_id: string; unique_code: string | null }
+interface TypRow { id: string; name: string; group_id: string; unique_code: string | null; kind: string }
 
 interface ParsedRow {
   category: string; group: string; type: string
@@ -246,7 +246,7 @@ export default function ImportProductTypePage() {
       let typeId = typeMap.get(`${row.type}_${groupId}`)
       if (!typeId) { const code = await generateTypeCode(supabase, KIND); const { data: ins, error: e } = await supabase.from('sku_types').insert({ name: row.type, kind: kindDb, group_id: groupId, unique_code: code, is_active: true, sort_order: 0 }).select('id').single(); if (e || !ins) { setImportError(`สร้าง Type "${row.type}" ไม่สำเร็จ: ${e?.message ?? 'unknown'}`); setImporting(false); return }; typeId = ins.id; typeMap.set(`${row.type}_${groupId}`, typeId); counter.newTypes++ }
       const internalId = await generateSkuInternalId(supabase, KIND)
-      const { error: skuErr } = await supabase.from('skus').insert({ service_id: row.serviceId.toUpperCase(), barcode_id: row.barcodeId || null, sku_kind: kindDb, internal_id: internalId, category_id: categoryId, group_id: groupId, type_id: typeId, name: row.name, display_name: row.displayName, unit: row.unit || null, price_type: row.priceType, price: parseFloat(row.priceMin) || 0, price_max: row.priceType === 'open' ? parseFloat(row.priceMax) : null, visible_from: row.startDate?.toISOString() ?? null, visible_until: row.endDate?.toISOString() ?? null, is_active: row.isActive, is_visible: row.isVisible, notes: row.remark || null })
+      const { error: skuErr } = await (supabase as any).from('skus').insert({ service_id: row.serviceId.toUpperCase(), barcode_id: row.barcodeId || null, sku_kind: kindDb, internal_id: internalId, category_id: categoryId, group_id: groupId, type_id: typeId, name: row.name, display_name: row.displayName, unit: row.unit || null, price_type: row.priceType, price: parseFloat(row.priceMin) || 0, price_max: row.priceType === 'open' ? parseFloat(row.priceMax) : null, visible_from: row.startDate?.toISOString() ?? null, visible_until: row.endDate?.toISOString() ?? null, is_active: row.isActive, is_visible: row.isVisible, notes: row.remark || null })
       if (skuErr) { setImportError(`สร้าง SKU "${row.name}" ไม่สำเร็จ: ${skuErr.message}`); setImporting(false); return }
       counter.newSkus++
     }

@@ -472,10 +472,19 @@ function EditMemberModal({
 
     if (Object.keys(changes).length === 0) { onClose(); return }
 
-    const { data: updated, error: updateErr } = await supabase
-      .from('members').update(updateData as never).eq('id', member.id).select().single()
+    // Optimistic lock: guard on the updated_at loaded with this record.
+    // If another user saved meanwhile, the row no longer matches → 0 rows → warn instead of silently overwriting.
+    let updateQuery = supabase
+      .from('members').update(updateData as never).eq('id', member.id)
+    if (member.updated_at) updateQuery = updateQuery.eq('updated_at', member.updated_at)
+    const { data: updated, error: updateErr } = await updateQuery.select().maybeSingle()
 
     if (updateErr) { setError(updateErr.message); setSaving(false); return }
+    if (!updated) {
+      setError('ข้อมูลถูกแก้ไขโดยผู้ใช้อื่นไปแล้ว ปิดหน้าต่างแล้วเปิดใหม่ก่อนบันทึก')
+      setSaving(false)
+      return
+    }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     await (supabase as any).from('customer_edit_logs').insert({
@@ -1160,6 +1169,18 @@ export default function CustomersPage() {
   }, [search, todayOnly])
 
   useEffect(() => { fetchMembers() }, [fetchMembers])
+
+  // Refetch-on-focus: lightweight cross-user freshness without a websocket.
+  // When the tab regains focus, pull the latest list once (another user may have added/edited members).
+  useEffect(() => {
+    const onFocus = () => { if (document.visibilityState === 'visible') fetchMembers() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [fetchMembers])
 
   const handleSaved = (updated: Member) => {
     setSelected(updated)

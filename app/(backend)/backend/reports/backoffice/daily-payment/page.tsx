@@ -21,6 +21,7 @@ interface RawTx {
   id: string
   created_at: string | null
   transaction_no: string
+  contract_no: string | null
   branches: { code: string | null; name: string | null } | null
   transaction_payments: RawPayment[]
 }

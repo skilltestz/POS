@@ -738,26 +738,32 @@ function OpdPageInner() {
     const startOfDay = new Date()
     startOfDay.setHours(0, 0, 0, 0)
 
-    const [{ data: today }, { data: pending }] = await Promise.all([
-      supabase
-        .from('opd_visits')
-        .select('id, opd_id, member_id, member_code, status, chief_complaint, created_at, visit_purpose, members(first_name, middle_name, last_name, nickname)')
-        .eq('status', 'active')
-        .gte('created_at', startOfDay.toISOString())
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('opd_visits')
-        .select('id, opd_id, member_id, member_code, status, chief_complaint, created_at, visit_purpose, members(first_name, middle_name, last_name, nickname)')
-        .eq('status', 'active')
-        .lt('created_at', startOfDay.toISOString())
-        .order('created_at', { ascending: false })
-        .limit(20),
-    ])
+    let todayQ = supabase
+      .from('opd_visits')
+      .select('id, opd_id, member_id, member_code, status, chief_complaint, created_at, visit_purpose, members(first_name, middle_name, last_name, nickname)')
+      .eq('status', 'active')
+      .gte('created_at', startOfDay.toISOString())
+      .order('created_at', { ascending: false })
+
+    let pendingQ = supabase
+      .from('opd_visits')
+      .select('id, opd_id, member_id, member_code, status, chief_complaint, created_at, visit_purpose, members(first_name, middle_name, last_name, nickname)')
+      .eq('status', 'active')
+      .lt('created_at', startOfDay.toISOString())
+      .order('created_at', { ascending: false })
+      .limit(20)
+
+    if (selectedBranchId) {
+      todayQ = todayQ.eq('branch_id', selectedBranchId)
+      pendingQ = pendingQ.eq('branch_id', selectedBranchId)
+    }
+
+    const [{ data: today }, { data: pending }] = await Promise.all([todayQ, pendingQ])
 
     setTodayList((today ?? []) as unknown as TodayOpd[])
     setPendingList((pending ?? []) as unknown as TodayOpd[])
     setLoading(false)
-  }, [])
+  }, [selectedBranchId])
 
   useEffect(() => { fetchAll() }, [fetchAll])
 

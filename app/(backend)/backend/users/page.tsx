@@ -28,7 +28,7 @@ function getAncestors(feature: AnyFeature): AnyFeature[] {
   const result: AnyFeature[] = []
   let current: AnyFeature | undefined = feature
   while (current) {
-    const parent = FEATURE_PARENT[current]
+    const parent: AnyFeature | undefined = FEATURE_PARENT[current]
     if (parent) { result.push(parent); current = parent }
     else break
   }

@@ -129,7 +129,7 @@ export function StorageDataModal({ member, onClose }: { member: Member; onClose:
         handleDbError(dbErr, `บันทึก ${f.name}`)
         return
       }
-      await supabase.from('member_storage_audit_logs').insert({
+      await (supabase as any).from('member_storage_audit_logs').insert({
         member_id: member.id,
         member_code: member.member_code,
         action: 'upload',
@@ -152,7 +152,7 @@ export function StorageDataModal({ member, onClose }: { member: Member; onClose:
     if (storErr) { handleDbError(storErr, 'ลบไฟล์จาก storage'); return }
     const { error } = await supabase.from('member_storage_files').delete().eq('id', file.id)
     if (error) { handleDbError(error, 'ลบไฟล์'); return }
-    await supabase.from('member_storage_audit_logs').insert({
+    await (supabase as any).from('member_storage_audit_logs').insert({
       member_id: member.id,
       member_code: member.member_code,
       action: 'delete',
@@ -176,7 +176,7 @@ export function StorageDataModal({ member, onClose }: { member: Member; onClose:
     if (paths.length > 0) {
       const { error: storErr } = await supabase.storage.from('member-storage').remove(paths)
       if (storErr) { handleDbError(storErr, 'ลบไฟล์จาก storage'); return }
-      await Promise.all(fileRows.map(f => supabase.from('member_storage_audit_logs').insert({
+      await Promise.all(fileRows.map(f => (supabase as any).from('member_storage_audit_logs').insert({
         member_id: member.id,
         member_code: member.member_code,
         action: 'delete',
